@@ -20,7 +20,8 @@ export function apply(ctx: Context): () => Promise<void> {
     })
     scope.effect(() => scope.resourceWorkbench.registerHandler({
       id: MARKDOWN_RESOURCE_HANDLER_ID, label: () => t('handler'), document: 'text',
-      match: (descriptor, capabilities) => capabilities.text && (/\.(?:md|markdown|mdown|mkd)$/i.test(descriptor.name)
+      supports: capabilities => capabilities.text,
+      match: descriptor => (/\.(?:md|markdown|mdown|mkd)$/i.test(descriptor.name)
         || /^text\/(?:markdown|x-markdown)$/i.test(descriptor.mediaType ?? '')) ? { role: 'available' } : false,
       load: async () => ({ View: (await import('./view.tsx')).createMarkdownResourceView(t) }),
     }))

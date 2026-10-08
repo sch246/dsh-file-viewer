@@ -24,7 +24,6 @@ import {
 import { ResourceWorkbenchPanel } from './ResourceWorkbenchPanel.tsx'
 import { en, NS, zh } from './locales.ts'
 import type {
-  ResourceCapabilities,
   ResourceDescriptor,
   ResourceHandler,
   ResourceHandlerMatch,
@@ -46,10 +45,10 @@ export type {
   ResourceLinkTarget,
   ResourceAutomationPreferences,
   ResourceBytesWatchEvent,
-  ResourceCapabilities,
   ResourceDescriptor,
   ResourceHandler,
   ResourceHandlerChoice,
+  ResourceHandlerDetection,
   ResourceHandlerMatch,
   ResourceHandlerModule,
   ResourceHandlerProps,
@@ -94,29 +93,8 @@ export type {
 /** Client services required by generic resource views. */
 export const inject = ['remote']
 
-function textMatch(
-  descriptor: ResourceDescriptor,
-  capabilities: ResourceCapabilities,
-): ResourceHandlerMatch | false {
-  if (!capabilities.text) return false
-  const mediaType = descriptor.mediaType?.toLowerCase()
-  if (mediaType === 'image/svg+xml') return { role: 'available' }
-  if (mediaType?.startsWith('text/') === true
-    || mediaType === 'application/json'
-    || mediaType?.endsWith('+json') === true
-    || mediaType === 'application/xml'
-    || mediaType?.endsWith('+xml') === true
-    || mediaType === 'application/javascript') return { role: 'default' }
-  return { role: 'available' }
-}
-
-function imageMatch(
-  descriptor: ResourceDescriptor,
-  capabilities: ResourceCapabilities,
-): ResourceHandlerMatch | false {
-  return capabilities.bytes && descriptor.mediaType?.toLowerCase().startsWith('image/') === true
-    ? { role: 'default' }
-    : false
+function imageMatch(descriptor: ResourceDescriptor): ResourceHandlerMatch | false {
+  return descriptor.mediaType?.toLowerCase().startsWith('image/') === true ? { role: 'default' } : false
 }
 
 function valueOf<T>(result: RemoteResult<T>): T {
@@ -181,7 +159,8 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     id: TEXT_RESOURCE_HANDLER_ID,
     label: () => t('textHandler'),
     document: 'text',
-    match: textMatch,
+    supports: capabilities => capabilities.text,
+    match: () => ({ role: 'available' }),
     load: async () => {
       const module = await import('./text-handler.tsx')
       return { View: module.createTextResourceView({ editorLanguages: runtime.editorLanguages, editorPreferences, openEditorConfiguration, loadEditor, confirm: message => window.confirm(message), t }) }
@@ -190,6 +169,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
   const imageHandler: ResourceHandler = {
     id: IMAGE_RESOURCE_HANDLER_ID,
     label: () => t('imageHandler'),
+    supports: capabilities => capabilities.bytes,
     match: imageMatch,
     load: async () => {
       const module = await import('./image-handler.tsx')

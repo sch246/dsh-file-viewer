@@ -1,0 +1,179 @@
+/** Built handler-selection and bounded-prefix checks; no sidebar or browser workflow replica. */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { ResourceWorkbenchRuntime } from '../packages/dsh-file-viewer/lib/types/client/workbench.js'
+import { FilesystemResourceSource } from '../packages/dsh-file-viewer/lib/types/client/filesystem-source.js'
+import { registerStreamHandlers } from '../packages/dsh-file-viewer/lib/types/client/stream-handlers.js'
+
+const descriptor = { ref: { sessionId: 'private-source', sourceId: 'probe', resourceId: '/private/movie.ts' }, name: 'movie.ts', mediaType: 'video/mp2t' }
+function harness(t) {
+  const values = new Map()
+  const opened = []
+  const host = {
+    beginNavigation: (_session, options) => {
+      const signal = options?.signal ?? new AbortController().signal
+      return { signal, current: () => !signal.aborted, claim: () => !signal.aborted, commit: (_id, _destination, apply) => { if (signal.aborted) return false; apply?.(); return true } }
+    },
+    open: async (_session, input, options) => { if (!options.navigation.current()) throw new Error('cancelled'); opened.push(input); return input.id },
+    resolveTarget: () => undefined, update: () => {}, pin: () => {}, group: () => 'group', close: async () => {},
+  }
+  const runtime = new ResourceWorkbenchRuntime({ host, storage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } })
+  t.after(() => runtime.dispose())
+  return { runtime, opened, values, host }
+}
+function handler(id, overrides = {}) {
+  return { id, label: id, supports: capabilities => capabilities.stream, match: () => false, load: async () => ({ View: () => null }), ...overrides }
+}
+
+test('all capability-eligible choices remain available; resource and type associations are independent', async t => {
+  const { runtime, values } = harness(t)
+  runtime.registerSource({ id: 'probe', getStream: async () => ({ url: '/private', mediaType: 'video/mp2t', inline: true }) })
+  let detections = 0
+  runtime.registerHandler(handler('recommended', { match: () => ({ role: 'default' }), detect: () => { detections++; return true } }))
+  runtime.registerHandler(handler('other'))
+  runtime.registerHandler(handler('ineligible', { supports: () => false, match: () => ({ role: 'default' }) }))
+  assert.deepEqual(runtime.listOpenWith(descriptor).map(choice => [choice.id, choice.recommended]), [['other', false], ['recommended', true]])
+  await assert.rejects(runtime.open(descriptor, { handlerId: 'ineligible' }), /does not support/)
+  runtime.setAssociation(descriptor, 'recommended', 'type')
+  runtime.setAssociation(descriptor, 'other', 'resource')
+  const id = await runtime.open(descriptor)
+  assert.equal(runtime.snapshot(id).handlerId, 'other')
+  assert.equal(detections, 0)
+  assert.equal(runtime.listOpenWith(descriptor).find(choice => choice.id === 'recommended').associated, true)
+  assert.equal(runtime.listOpenWith(descriptor).find(choice => choice.id === 'other').resourceAssociated, true)
+  const persisted = JSON.parse(values.get('dsh-resource-workbench:associations:1'))
+  assert.equal(persisted['media:video/mp2t'], 'recommended')
+  assert.equal(persisted['resource:["private-source","probe","/private/movie.ts"]'], 'other')
+  runtime.setAssociation(descriptor, undefined, 'resource')
+  assert.equal(runtime.snapshot(await runtime.open(descriptor)).handlerId, 'recommended')
+  assert.equal(detections, 0)
+  runtime.setAssociation(descriptor, undefined, 'type')
+  await runtime.open(descriptor, { handlerId: 'recommended' })
+  assert.equal(detections, 0)
+  await runtime.open(descriptor)
+  assert.equal(detections, 1)
+})
+
+test('equal automatic defaults request a choice and failed MPEG detection permits the text fallback', async t => {
+  const { runtime } = harness(t)
+  runtime.registerSource({ id: 'probe', getStream: async () => ({}), readText: async () => ({ text: 'export const value = 1' }) })
+  runtime.registerHandler(handler('text', { supports: capabilities => capabilities.text, match: () => ({ role: 'available' }) }))
+  const first = runtime.registerHandler(handler('a', { match: () => ({ role: 'default' }), detect: () => true }))
+  const second = runtime.registerHandler(handler('b', { match: () => ({ role: 'default' }), detect: () => true }))
+  assert.equal(runtime.snapshot(await runtime.open(descriptor)).handlerId, undefined)
+  first()
+  second()
+  runtime.registerHandler(handler('video', { match: () => ({ role: 'default' }), detect: () => false }))
+  assert.equal(runtime.snapshot(await runtime.open(descriptor)).handlerId, 'text')
+})
+
+test('automatic detection errors, cancellation and registration unload never open a stale view', async t => {
+  for (const cause of ['source', 'handler', 'caller']) {
+    await t.test(cause, async t => {
+      const { runtime, opened } = harness(t)
+      const sourceOff = runtime.registerSource({ id: 'probe', getStream: async () => ({}) })
+      let inspectSignal
+      let entered
+      const started = new Promise(resolve => { entered = resolve })
+      let complete
+      const pending = new Promise(resolve => { complete = resolve })
+      const handlerOff = runtime.registerHandler(handler('video', { match: () => ({ role: 'default' }), detect: async (_descriptor, inspection) => { inspectSignal = inspection.signal; entered(); return pending } }))
+      const controller = new AbortController()
+      const navigation = { signal: controller.signal, current: () => !controller.signal.aborted, claim: () => true, commit: () => true }
+      const opening = runtime.open(descriptor, { navigation })
+      await started
+      if (cause === 'source') sourceOff()
+      else if (cause === 'handler') handlerOff()
+      else controller.abort(new Error('caller cancelled'))
+      assert.equal(inspectSignal.aborted, true)
+      complete(true)
+      await assert.rejects(opening)
+      assert.equal(opened.length, 0)
+    })
+  }
+  const { runtime, opened } = harness(t)
+  runtime.registerSource({ id: 'probe', getStream: async () => ({}) })
+  runtime.registerHandler(handler('video', { match: () => ({ role: 'default' }), detect: () => { throw new Error('prefix transport failed') } }))
+  await assert.rejects(runtime.open(descriptor), /prefix transport failed/)
+  assert.equal(opened.length, 0)
+})
+
+test('registration unload during the Host close decision cannot commit the prepared view', async t => {
+  const { runtime, opened, host } = harness(t)
+  const sourceOff = runtime.registerSource({ id: 'probe', getStream: async () => ({}) })
+  runtime.registerHandler(handler('video', { match: () => ({ role: 'default' }) }))
+  let entered
+  const started = new Promise(resolve => { entered = resolve })
+  let complete
+  const decision = new Promise(resolve => { complete = resolve })
+  host.open = async (_session, input, options) => {
+    entered()
+    await decision
+    if (!options.navigation.current()) throw new Error('cancelled before commit')
+    opened.push(input)
+    return input.id
+  }
+  const opening = runtime.open(descriptor)
+  await started
+  sourceOff()
+  complete()
+  await assert.rejects(opening, /cancelled before commit/)
+  assert.equal(opened.length, 0)
+})
+
+test('native video detection distinguishes MPEG-TS, BDAV, source text and empty files with a bounded prefix', async t => {
+  const previousDocument = globalThis.document
+  t.after(() => { globalThis.document = previousDocument })
+  globalThis.document = { createElement: () => ({ remove() {} }), head: { appendChild() {} } }
+  const handlers = []
+  const dispose = registerStreamHandlers({ effect: install => install(), locale: { register: () => () => {}, bind: () => key => key } }, { registerHandler: value => { handlers.push(value); return () => {} } })
+  t.after(dispose)
+  const video = handlers.find(value => value.id === 'video')
+  assert.equal(video.supports({ stream: false }), false)
+  assert.equal(video.match(descriptor).role, 'default')
+  for (const [offset, stride] of [[0, 188], [4, 192]]) {
+    const bytes = new Uint8Array(389)
+    for (let packet = 0; packet < 3; packet++) bytes[offset + stride * packet] = 0x47
+    assert.equal(await video.detect(descriptor, { signal: new AbortController().signal, readPrefix: async limit => { assert.equal(limit, 389); return bytes } }), true)
+  }
+  assert.equal(await video.detect(descriptor, { signal: new AbortController().signal, readPrefix: async () => new TextEncoder().encode('export const value = 1') }), false)
+  assert.equal(await video.detect(descriptor, { signal: new AbortController().signal }), false)
+  assert.equal(await video.detect({ ...descriptor, size: 0 }, { signal: new AbortController().signal, readPrefix: async () => { throw new Error('empty files must not read') } }), false)
+  assert.equal(await video.detect({ ...descriptor, mediaType: 'video/mp4' }, { signal: new AbortController().signal }), true)
+})
+
+test('filesystem prefix reads authenticate and validate bounded HTTP Range responses including empty 416', async t => {
+  const previousFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = previousFetch })
+  const source = new FilesystemResourceSource({}, {})
+  const signal = new AbortController().signal
+  let calls = 0
+  const respond = (status, contentRange, bytes = []) => {
+    globalThis.fetch = async (url, options) => {
+      calls++
+      assert.equal(new URL(url, 'http://private').searchParams.get('sessionId'), 'private-source')
+      assert.equal(options.credentials, 'same-origin')
+      assert.equal(options.headers.Range, 'bytes=0-3')
+      assert.equal(options.signal, signal)
+      return new Response(new Uint8Array(bytes), { status, headers: { 'content-range': contentRange } })
+    }
+  }
+  respond(206, 'bytes 0-3/20', [1, 2, 3, 4])
+  assert.deepEqual(await source.readPrefix(descriptor.ref, 4, signal), new Uint8Array([1, 2, 3, 4]))
+  respond(206, 'bytes 0-1/2', [1, 2])
+  assert.equal((await source.readPrefix(descriptor.ref, 4, signal)).length, 2)
+  respond(416, 'bytes */0')
+  assert.equal((await source.readPrefix(descriptor.ref, 4, signal)).length, 0)
+  for (const [status, range, bytes] of [[200, '', [1]], [416, 'bytes */20', []], [206, 'bytes 1-3/20', [1, 2, 3]], [206, 'bytes 0-4/20', [1, 2, 3, 4, 5]], [206, 'bytes 0-3/20', [1]]]) {
+    respond(status, range, bytes)
+    await assert.rejects(source.readPrefix(descriptor.ref, 4, signal), /invalid byte range|incomplete byte range/)
+  }
+  respond(404, '')
+  await assert.rejects(source.readPrefix(descriptor.ref, 4, signal), error => error.name === 'FileViewerMissingResourceError')
+  const before = calls
+  for (const limit of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) await assert.rejects(source.readPrefix(descriptor.ref, limit, signal), /invalid byte limit/)
+  const cancelled = new AbortController()
+  cancelled.abort(new Error('prefix cancelled'))
+  await assert.rejects(source.readPrefix(descriptor.ref, 4, cancelled.signal), /prefix cancelled/)
+  assert.equal(calls, before)
+})
