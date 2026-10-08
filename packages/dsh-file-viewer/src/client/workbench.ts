@@ -593,13 +593,13 @@ export class ResourceWorkbenchRuntime {
         ...(options.target === undefined ? {} : { target: options.target }),
         ...(options.preview === undefined ? {} : { preview: options.preview }),
         navigation,
-        publication: { apply: () => { this.#views.set(viewId, view) }, rollback: () => { this.#views.delete(viewId) } },
+        publication: this.#publication(viewId, view),
       })
       if (result.status !== 'opened') throw new Error(`resource-workbench: native open ${result.status}`)
       if (this.#usesText(handlerId) && source !== undefined) await this.#attachText(viewId, view)
       return viewId
     } catch (error: unknown) {
-      this.#views.delete(viewId)
+      if (this.#views.get(viewId) === view) this.#views.delete(viewId)
       if (view.documentId !== undefined && ![...this.#views.values()].some(other => other.documentId === view.documentId)) this.documents.release(view.documentId)
       throw error
     } finally { selection.signal.removeEventListener('abort', cancel) }
@@ -1259,6 +1259,19 @@ export class ResourceWorkbenchRuntime {
     await this.#host.close(view.descriptor.ref.sessionId, viewId)
   }
 
+  #publication(viewId: string, view: ViewRecord): SidebarRightPreparedPublication {
+    let applied = false
+    return { apply: () => {
+      if (this.#views.has(viewId)) throw new Error(`resource-workbench: duplicate prepared business instance "${viewId}"`)
+      this.#views.set(viewId, view)
+      applied = true
+    }, rollback: () => {
+      if (!applied) return
+      if (this.#views.get(viewId) === view) this.#views.delete(viewId)
+      applied = false
+    } }
+  }
+
   async #requestClose(viewId: string, reason: 'close' | 'replace' | 'navigate', signal: AbortSignal): Promise<boolean> {
     signal.throwIfAborted()
     if (reason === 'navigate') return this.#views.get(viewId)?.preparedClose?.(signal) ?? true
@@ -1355,7 +1368,7 @@ export class ResourceWorkbenchRuntime {
       if (context.signal.aborted) { release(); context.signal.throwIfAborted() }
       context.signal.addEventListener('abort', release, { once: true })
       return {
-        publication: { apply: () => { this.#views.set(context.instanceId, view) }, rollback: () => { this.#views.delete(context.instanceId) } },
+        publication: this.#publication(context.instanceId, view),
         callbacks: {
           onClose: (reason, signal) => this.#requestClose(context.instanceId, reason, signal),
           onClosed: () => { this.#finalizeClose(context.instanceId) },
