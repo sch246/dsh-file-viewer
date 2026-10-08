@@ -1,6 +1,7 @@
 /** Built handler-selection and bounded-prefix checks; no sidebar or browser workflow replica. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { FileViewerService } from '../packages/dsh-file-viewer/lib/types/client/service.js'
 import { ResourceWorkbenchRuntime } from '../packages/dsh-file-viewer/lib/types/client/workbench.js'
 import { FilesystemResourceSource } from '../packages/dsh-file-viewer/lib/types/client/filesystem-source.js'
 import { registerStreamHandlers } from '../packages/dsh-file-viewer/lib/types/client/stream-handlers.js'
@@ -176,4 +177,25 @@ test('filesystem prefix reads authenticate and validate bounded HTTP Range respo
   cancelled.abort(new Error('prefix cancelled'))
   await assert.rejects(source.readPrefix(descriptor.ref, 4, cancelled.signal), /prefix cancelled/)
   assert.equal(calls, before)
+})
+
+
+test('releasing an unpresented text document retains its recoverable draft and stops its runtime lifetime', async t => {
+  const values = new Map()
+  const documents = new FileViewerService({ storage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } })
+  t.after(() => documents.dispose())
+  documents.registerSource({ id: 'probe', load: async () => ({ text: 'base' }) })
+  const ref = descriptor.ref
+  const id = await documents.open(ref)
+  documents.edit(id, 'recoverable local')
+  documents.release(id)
+  assert.equal(documents.find(ref), undefined)
+  assert.throws(() => documents.snapshot(id), /unknown instance/)
+  const draft = JSON.parse(values.get('dsh-file-viewer:draft:["private-source","probe","/private/movie.ts"]'))
+  assert.equal(draft.baseText, 'base')
+  assert.equal(draft.localText, 'recoverable local')
+  const reopened = await documents.open(ref)
+  assert.equal(documents.snapshot(reopened).text, 'recoverable local')
+  documents.discard(reopened)
+  assert.equal(values.has('dsh-file-viewer:draft:["private-source","probe","/private/movie.ts"]'), false)
 })

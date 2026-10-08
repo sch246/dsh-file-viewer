@@ -1363,7 +1363,7 @@ export class ResourceWorkbenchRuntime {
       const documentId = await this.documents.open(toTextRef(view.descriptor.ref), view.descriptor.size)
       if (this.#views.get(viewId) !== view) {
         const shared = [...this.#views.values()].some(other => other.documentId === documentId)
-        if (!shared) this.documents.discard(documentId)
+        if (!shared) this.documents.release(documentId)
         return
       }
       view.documentId = documentId

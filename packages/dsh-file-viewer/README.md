@@ -86,7 +86,7 @@ None. This Bundle changes human browser presentation and adds no model-visible i
 ## Known Limitations and Deferred Work
 
 - The editor progressively previews initial loads and edits complete plain text. Filesystem text above the configured threshold requires a document-scoped Load file action; approval retains all editor capabilities. Sources own confirmation thresholds, canonical line representation and completion integrity.
-- Workbench descriptors and text drafts survive Client recreation; selection, scroll, undo and custom handler state are memory-only.
+- Workbench descriptors and text drafts survive Client recreation; selection, scroll, undo and custom handler state are memory-only. Cancelling an unpresented text load releases its runtime state while retaining its recoverable browser draft; a committed confirmed close discards that draft.
 - The image handler displays bytes but does not edit images. Custom byte handlers own their draft and revision model through the generic byte and close-guard APIs.
 - Inline comparisons retain the editable Local document and show Source read-only, using common Base-aligned rows, paired line numbers and linked scrolling. Deleted baseline text and visual padding never enter the document or clipboard. The separate editor package owns alignment and rendering; providers own source-observation latency.
 
