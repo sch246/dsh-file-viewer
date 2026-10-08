@@ -195,7 +195,7 @@ Select an explicit compatible `DSH_CHECKOUT` providing authenticated Remotes, `o
 # Once compatible feature dependencies are published; generates pnpm-lock.yaml:
 pnpm install
 # Prerelease route without a lockfile, using explicit local packages or tarballs:
-DSH_USER_FILES=/path/to/dsh-user-files DSH_SIDEBAR=/path/to/dsh-right-sidebar pnpm run install:local
+DSH_CHECKOUT=/path/to/prepared-harness DSH_USER_FILES=/path/to/dsh-user-files DSH_SIDEBAR=/path/to/dsh-right-sidebar pnpm run install:local
 DSH_CHECKOUT=/path/to/deepseek-harness pnpm run typecheck
 DSH_CHECKOUT=/path/to/deepseek-harness pnpm run build
 
@@ -208,6 +208,8 @@ For large-file saves, inspect both reverse-proxy request-body limits and Harness
 To add preview handlers independently, build this workspace and use `dsh plugin --profile <name> add /absolute/path/to/packages/dsh-markdown-preview /absolute/path/to/packages/dsh-html-preview` with selected `DSH_HOME`. Install either or both. An existing deployment migrating from the built-in Markdown handler must add the Markdown Bundle in the same maintenance operation that upgrades viewer; preserve its `markdown` handler id so existing tabs restore. Viewer itself contains no fallback Markdown registration. Each preview can be removed independently, and neither requires the other. Root viewer removal also removes these consumers.
 
 For optional syntax highlighting, build this workspace and add `packages/dsh-file-viewer-languages` through `dsh plugin --profile <name> add /absolute/path/to/packages/dsh-file-viewer-languages` from the selected Host with the selected `DSH_HOME`. The pack requires a compatible viewer API (^0.1.2), not an equal package version. It has its own Bundle and can be removed independently through the corresponding `dsh plugin remove` command. Setup of the viewer alone does not install the pack. Before removing the viewer, remove language packs that consume its service; retain independent manager and filesystem features.
+
+When `DSH_CHECKOUT` is supplied to `install:local`, declared development dependencies are bound by package name to that prepared checkout. Local workspace packages satisfy compatible dependency ranges, including the internal editor. This preparation writes no Host files or profile.
 
 The prerelease `install:local` command uses `--lockfile=false`; it does not create a portable dependency lock. Normal `pnpm install` regenerates a lockfile after compatible dependencies are available from the registry. Tarballs are installation inputs and are not tracked in this repository.
 
