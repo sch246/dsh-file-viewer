@@ -2,8 +2,10 @@ import type { EditorLanguage } from './editor-languages.ts'
 import type { FileViewerTextChange } from './editor-module.ts'
 import { openWorkspaceFile } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Context } from '@deepseek-ai/cordis'
-import type { RightSidebarService, RightSidebarNavigation } from '@dsh-external/dsh-right-sidebar/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { readFeatureMetadata, type RightSidebarFeatures } from '@dsh-external/dsh-right-sidebar/client'
+import type { SidebarRightNavigation as RightSidebarNavigation } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { SidebarRightContentCheckpoint } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+type JsonValue = SidebarRightContentCheckpoint['metadata']
 import type { ResourceBytesWatchEvent, ResourceAutomationPreferences } from './resource.ts'
 import type {
   ResourceDescriptor,
@@ -19,25 +21,98 @@ import {
   type ResourceViewHost,
 } from './workbench.ts'
 
-/** @param ctx - Client context with sessions and remote.session injected. @param rightSidebar - Right-sidebar service. @returns Resource-view host adapter. */
-export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarService): ResourceViewHost {
+/** @param instanceId Business identity. @param descriptor Released feature JSON. @returns Native-owned feature metadata. */
+function metadataFor(instanceId: string, descriptor: unknown): JsonValue {
+  // The feature's persistence writer produces JSON; serialization removes optional undefined fields.
+  const restoreDescriptor: JsonValue = JSON.parse(JSON.stringify(descriptor))
+  return { instanceId, viewId: 'resource-workbench', restoreDescriptor }
+}
+
+/** @param ctx Client context with the sole workspace-file facade. @param rightSidebar Native feature face. @returns Prepared resource participant over native transactions. */
+export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarFeatures): ResourceViewHost {
+  const native = rightSidebar.native
+  const target = (viewId: string) => rightSidebar.targetForInstance(viewId)
+  const requireTarget = (viewId: string) => {
+    const captured = target(viewId)
+    if (captured === undefined) throw new Error(`resource-workbench: native target "${viewId}" is unavailable`)
+    return captured
+  }
+  const callbacks = (input: { readonly onClose?: Parameters<ResourceViewHost['open']>[1]['onClose']; readonly onClosed?: () => void; readonly onRestored?: () => void; readonly onNavigate?: (descriptor: unknown, navigation: RightSidebarNavigation) => boolean | Promise<boolean> }) => ({
+    ...(input.onClose === undefined ? {} : { onClose: input.onClose }),
+    ...(input.onClosed === undefined ? {} : { onClosed: input.onClosed }),
+    ...(input.onRestored === undefined ? {} : { onRestored: input.onRestored }),
+    ...(input.onNavigate === undefined ? {} : { onNavigate: (metadata: JsonValue, navigation: RightSidebarNavigation) =>
+      input.onNavigate!(readFeatureMetadata(metadata, 'resource-workbench').restoreDescriptor, navigation) }),
+  })
   return {
     openWorkspaceFile: request => openWorkspaceFile(ctx, request),
-    open: (sessionId, input, options) => rightSidebar.openInstance(sessionId, input, options),
-    beginNavigation: (sessionId, options) => rightSidebar.beginNavigation(sessionId, options),
-    update: (sessionId, viewId, update) => {
-      rightSidebar.updateInstance(sessionId, viewId, update)
+    open: async (sessionId, input, options) => {
+      const navigation = options.navigation ?? await native.beginSourceNavigation(sessionId)
+      if (options.target !== undefined) {
+        const captured = 'groupId' in options.target ? native.resolvePaneTarget(navigation.groupId, options.target.groupId)
+          : rightSidebar.targetForInstance(options.target.fromInstanceId, navigation.groupId)
+        if (captured === undefined || !navigation.claim(captured)) throw new Error('resource-workbench: native destination is stale')
+        if ('direction' in options.target && options.target.direction !== 'center' && options.target.direction !== 'right') {
+          throw new Error('resource-workbench: native sidebar supports center or right placement')
+        }
+      }
+      return navigation.open({ type: 'resource', address: `dsh-resource://feature/${encodeURIComponent(input.viewId)}/${encodeURIComponent(input.id)}`,
+        options: { kind: input.viewId, ...(options.preview === undefined ? {} : { preview: options.preview }),
+          preferNewPane: options.target !== undefined && 'direction' in options.target && options.target.direction === 'right' },
+      }, { content: { metadata: metadataFor(input.id, input.restoreDescriptor), title: input.title,
+        ...(input.resourceMissing === undefined ? {} : { resourceMissing: input.resourceMissing }), callbacks: callbacks(input), publication: options.publication } })
     },
-    pin: (sessionId, viewId) => { rightSidebar.pinInstance(sessionId, viewId) },
-    group: (sessionId, viewId) => rightSidebar.getInstanceGroup(sessionId, viewId),
-    resolveTarget: (sessionId, target) => rightSidebar.resolveTarget(sessionId, target),
-    launch: (sessionId, selectorId, selection) => rightSidebar.launch(sessionId, selectorId, selection),
-    registerRestorer: (viewId, restore) => rightSidebar.registerRestorer(viewId, context => restore({
-      sessionId: context.sessionId as SessionId,
-      instanceId: context.instanceId,
-      descriptor: context.descriptor,
-    })),
-    close: (sessionId, viewId) => rightSidebar.closeInstance(sessionId, viewId),
+    beginNavigation: async (sessionId, options = {}) => {
+      const origin = options.sourceInstanceId === undefined ? undefined : target(options.sourceInstanceId)
+      const navigation = await native.beginSourceNavigation(sessionId, {
+        ...(origin === undefined ? {} : { target: origin }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.request === undefined ? {} : { request: options.request }),
+      })
+      if (options.target !== undefined) {
+        const captured = 'groupId' in options.target ? native.resolvePaneTarget(navigation.groupId, options.target.groupId)
+          : rightSidebar.targetForInstance(options.target.fromInstanceId, navigation.groupId)
+        if (captured === undefined || !navigation.claim(captured)) throw new Error('resource-workbench: native destination is stale')
+      }
+      return navigation
+    },
+    claim: (viewId, navigation) => {
+      const captured = rightSidebar.targetForInstance(viewId, navigation.groupId)
+      return captured !== undefined && navigation.claim(captured)
+    },
+    commit: (_viewId, destination, publication, navigation) => navigation.commit({
+      metadata: metadataFor(_viewId, destination.descriptor),
+      ...(destination.title === undefined ? {} : { title: destination.title }),
+      ...(destination.resourceMissing === undefined ? {} : { resourceMissing: destination.resourceMissing }),
+      ...(destination.pin === undefined ? {} : { pin: destination.pin }),
+      ...(destination.sourceSessionId === undefined ? {} : { sourceSessionId: destination.sourceSessionId }),
+    }, publication),
+    update: (_sessionId, viewId, update) => {
+      const captured = requireTarget(viewId)
+      const record = native.openTabs.getSnapshot().find(tab => tab.tabId === captured.tabId && tab.groupId === captured.groupId)
+      if (record === undefined) throw new Error('resource-workbench: native checkpoint target is unavailable')
+      const previous = readFeatureMetadata(record.metadata, 'resource-workbench')
+      const resourceMissing = update.resourceMissing ?? record.resourceMissing
+      if (!native.checkpoint(captured, { metadata: metadataFor(viewId, update.restoreDescriptor ?? previous.restoreDescriptor),
+        title: update.title ?? record.title, ...(resourceMissing === undefined ? {} : { resourceMissing }) })) {
+        throw new Error('resource-workbench: native checkpoint target is stale')
+      }
+    },
+    pin: (_sessionId, viewId) => { native.pin(requireTarget(viewId)) },
+    group: (_sessionId, viewId) => target(viewId)?.groupId,
+    launch: async (sessionId, selectorId, selection) => {
+      if (selectorId !== 'file-manager' || typeof selection !== 'object' || selection === null || !('path' in selection) || typeof selection.path !== 'string') {
+        throw new Error('resource-workbench: this legacy selector has no native preparation entry')
+      }
+      await openWorkspaceFile(ctx, { sessionId, path: selection.path })
+    },
+    registerRestorer: (viewId, restore) => native.registerContentRestorer(viewId, async context => {
+      const metadata = readFeatureMetadata(context.metadata, viewId)
+      const restored = await restore({ sessionId: context.sourceSessionId, instanceId: metadata.instanceId,
+        descriptor: metadata.restoreDescriptor, signal: context.signal })
+      return restored === undefined ? undefined : { ...restored, callbacks: callbacks(restored.callbacks) }
+    }),
+    close: async (_sessionId, viewId) => { await native.requestClose(requireTarget(viewId)) },
   }
 }
 

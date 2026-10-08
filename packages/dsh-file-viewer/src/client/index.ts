@@ -36,6 +36,10 @@ import {
   TEXT_RESOURCE_HANDLER_ID,
 } from './workbench.ts'
 import { FILE_VIEWER_CSS } from './styles.ts'
+import { ViewerRecoveryButton } from './RecoveryButton.tsx'
+import { readFileViewerRecovery } from './recovery.ts'
+import { BrowserDraftRecoverySource } from './recovery-source.ts'
+import { RECOVERY_NS, recoveryEn, recoveryZh } from './recovery-locales.ts'
 
 export type { EditorLanguage, EditorTextMateLanguage } from './editor-languages.ts'
 export type { WorkspaceFileOpenIntent } from '@dsh-external/dsh-user-files/file-location'
@@ -113,6 +117,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     largeFileBytes: metadata.largeFileBytes,
     progressiveFlushIntervalMs: metadata.progressiveFlushIntervalMs,
     hugeFileBytes: metadata.hugeFileBytes,
+    describeWrittenCopy: message => `${ctx.locale.bind(RECOVERY_NS)('writtenCopy')}: ${message}`,
     confirmDiscard: () => window.confirm(t('confirmClose')),
     confirmSaveAsOverwrite: path => window.confirm(`${t('confirmSaveAsOverwrite')}\n${path}`),
     confirmHandlerSwitch: () => window.confirm(t('confirmHandlerSwitch')),
@@ -214,11 +219,16 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     },
   }, metadata)
   const offSource = runtime.registerSource(source)
+  const recoverySource = new BrowserDraftRecoverySource(localStorage, source)
+  const offRecoverySource = runtime.registerSource(recoverySource)
+  const offNativeType = ctx.rightSidebar.registerView(RESOURCE_WORKBENCH_VIEW_ID, {
+    multiple: true, keepMounted: true, title: () => ctx.locale.bind(RECOVERY_NS)('recover'),
+    guide: [{ id: 'file-viewer-recovery', order: 40, title: () => ctx.locale.bind(RECOVERY_NS)('recover') }],
+  })
   const offRestorer = runtime.registerRestorer()
   const offOpen = ctx.on('chat/open-workspace-file', async (request, next) => {
-    const navigation = ctx.rightSidebar.beginNavigation(request.sessionId, {
-      request,
-      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    const navigation = await host.beginNavigation(request.sessionId, {
+      request, ...(request.signal === undefined ? {} : { signal: request.signal }),
       ...(request.target === undefined ? {} : { target: request.target }),
       ...((request.sourceInstanceId ?? request.viewId) === undefined ? {} : { sourceInstanceId: request.sourceInstanceId ?? request.viewId }),
     })
@@ -250,11 +260,12 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
 
   const offPresentation = ctx.effect(() => {
     const offLocale = ctx.locale.register(NS, { zh, en })
+    const offRecoveryLocale = ctx.locale.register(RECOVERY_NS, { zh: recoveryZh, en: recoveryEn })
     const style = document.createElement('style')
     style.dataset.pluginCss = '@dsh-external/dsh-file-viewer'
     style.textContent = FILE_VIEWER_CSS
     document.head.appendChild(style)
-    return () => { offLocale(); style.remove() }
+    return () => { offLocale(); offRecoveryLocale(); style.remove() }
   }, 'resource-workbench: locale and styles')
 
   const offView = ctx.slots.inject('rightbar.view', () => ctx.slots.register({
@@ -264,10 +275,35 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     inject: () => ({ service }),
   }, ResourceWorkbenchPanel))
 
+  const offRecoveryGuide = ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({
+    name: 'sidebar.right.tab.guide.entry', key: RESOURCE_WORKBENCH_VIEW_ID,
+    inject: () => ({ sessions: ctx.sessions.list, read: () => readFileViewerRecovery(localStorage),
+      t: ctx.locale.bind(RECOVERY_NS),
+      reopen: async (candidate: { readonly key: string }, chosen: SessionId, signal: AbortSignal) => {
+        const record = readFileViewerRecovery(localStorage).entries.find(entry => entry.key === candidate.key)
+        if (record === undefined) throw new Error('file-viewer: original recovery record is unavailable')
+        const { format: _format, handlerId, textSelection, ...original } = record.descriptor
+        const exact = chosen === original.ref.sessionId && record.sourceMismatch !== true && runtime.hasSource(original.ref.sourceId)
+        const descriptor = exact ? original : record.draftKey !== undefined
+          ? recoverySource.descriptor(record, chosen, `${ctx.locale.bind(RECOVERY_NS)('copyName')}: ${original.name}`)
+          : { ...original, ref: { ...original.ref, sessionId: chosen } }
+        if (!runtime.hasSource(descriptor.ref.sourceId)) throw new Error('file-viewer: chosen resource source is unavailable; original data retained')
+        const navigation = await host.beginNavigation(chosen, { signal })
+        await runtime.open(descriptor, { navigation, preview: false,
+          ...(textSelection === undefined ? {} : { textSelection }),
+          ...((exact ? handlerId : TEXT_RESOURCE_HANDLER_ID) === undefined ? {} : { handlerId: exact ? handlerId! : TEXT_RESOURCE_HANDLER_ID }),
+        })
+      },
+    }),
+  }, ViewerRecoveryButton))
+
   return () => {
     offOpen()
     offPagePersistence()
     offRestorer()
+    offRecoveryGuide()
+    offNativeType()
+    offRecoverySource()
     offView()
     offPresentation()
     offStreamHandlers()

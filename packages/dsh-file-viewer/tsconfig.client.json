@@ -47,7 +47,7 @@
       "path": "../../harness/packages/client/ui-settings/tsconfig.client.json"
     },
     {
-      "path": "../../harness/packages/client/ui-sidebar-right"
+      "path": "../../harness/packages/client/ui-sidebar-right/tsconfig.client.json"
     }
   ]
 }

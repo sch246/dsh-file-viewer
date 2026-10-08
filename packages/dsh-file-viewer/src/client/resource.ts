@@ -1,4 +1,4 @@
-import type { RightSidebarNavigation } from '@dsh-external/dsh-right-sidebar/client'
+import type { SidebarRightNavigation as RightSidebarNavigation } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { EditorLanguage } from './editor-languages.ts'
 import type { FileViewerTextChange } from './editor-module.ts'
 import type { ComponentType } from 'react'

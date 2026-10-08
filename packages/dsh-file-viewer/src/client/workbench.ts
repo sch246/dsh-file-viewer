@@ -1,4 +1,4 @@
-import type { RightSidebarNavigation, RightSidebarNavigationOptions } from '@dsh-external/dsh-right-sidebar/client'
+import type { SidebarRightNavigation as RightSidebarNavigation, SidebarRightPreparedPublication, SidebarRightOpenResult, SidebarRightLayoutGroupId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { EditorLanguageRegistry } from './editor-languages.ts'
 import type { TextBlockPolicy } from './text-document.ts'
 import type { FileViewerTextChange } from './editor-module.ts'
@@ -53,16 +53,17 @@ export interface ResourceViewHost {
       readonly title: string
       readonly resourceMissing?: boolean
       readonly restoreDescriptor?: unknown
-      readonly onClose?: () => boolean | Promise<boolean>
+      readonly onClose?: (reason: 'close' | 'replace' | 'navigate', signal: AbortSignal) => boolean | Promise<boolean>
       readonly onClosed?: () => void
       readonly onNavigate?: (descriptor: unknown, navigation: RightSidebarNavigation) => boolean | Promise<boolean>
     },
-    options?: {
+    options: {
       readonly target?: ResourceOpenTarget
       readonly preview?: boolean
       readonly navigation?: RightSidebarNavigation
+      readonly publication: SidebarRightPreparedPublication
     },
-  ): Promise<string>
+  ): Promise<SidebarRightOpenResult>
   /** Open a document link through the shared Client workspace-file dispatch. */
   openWorkspaceFile(request: {
     readonly sessionId: SessionId
@@ -73,7 +74,9 @@ export interface ResourceViewHost {
     readonly signal?: AbortSignal
     readonly textSelection?: ResourceTextPosition
   }): Promise<void>
-  beginNavigation(sessionId: SessionId, options?: RightSidebarNavigationOptions): RightSidebarNavigation
+  beginNavigation(sessionId: SessionId, options?: { readonly target?: ResourceOpenTarget; readonly sourceInstanceId?: string; readonly signal?: AbortSignal; readonly request?: object }): Promise<RightSidebarNavigation>
+  claim(viewId: string, navigation: RightSidebarNavigation): boolean
+  commit(viewId: string, destination: { readonly descriptor: unknown; readonly title?: string; readonly resourceMissing?: boolean; readonly pin?: boolean; readonly sourceSessionId?: SessionId }, publication: SidebarRightPreparedPublication | undefined, navigation: RightSidebarNavigation): Promise<SidebarRightOpenResult>
   update(
     sessionId: SessionId,
     viewId: string,
@@ -85,29 +88,23 @@ export interface ResourceViewHost {
     },
   ): void
   pin(sessionId: SessionId, viewId: string): void
-  group(sessionId: SessionId, viewId: string): string
-  resolveTarget(sessionId: SessionId, target: ResourceOpenTarget): string | undefined
+  group(sessionId: SessionId, viewId: string): SidebarRightLayoutGroupId | undefined
   launch(sessionId: SessionId, selectorId: string, selection?: unknown): Promise<void>
-  registerRestorer(
-    viewId: string,
-    restore: (context: { readonly sessionId: SessionId; readonly instanceId: string; readonly descriptor: unknown }) =>
-      void | {
-        readonly onClose?: () => boolean | Promise<boolean>
-        readonly onClosed?: () => void
-        readonly onRestored?: () => void
-        readonly onNavigate?: (descriptor: unknown, navigation: RightSidebarNavigation) => boolean | Promise<boolean>
-      } | Promise<void | {
-        readonly onClose?: () => boolean | Promise<boolean>
-        readonly onClosed?: () => void
-        readonly onRestored?: () => void
-        readonly onNavigate?: (descriptor: unknown, navigation: RightSidebarNavigation) => boolean | Promise<boolean>
-      }>,
-  ): () => void
+  registerRestorer(viewId: string, restore: (context: { readonly sessionId: SessionId; readonly instanceId: string; readonly descriptor: unknown; readonly signal: AbortSignal }) => Promise<{
+    readonly publication?: SidebarRightPreparedPublication
+    readonly callbacks: {
+      readonly onClose?: (reason: 'close' | 'replace' | 'navigate', signal: AbortSignal) => boolean | Promise<boolean>
+      readonly onClosed?: () => void
+      readonly onRestored?: () => void
+      readonly onNavigate?: (descriptor: unknown, navigation: RightSidebarNavigation) => boolean | Promise<boolean>
+    }
+  } | undefined>): () => void
   close(sessionId: SessionId, viewId: string): Promise<void>
 }
 
 interface ViewRecord {
-  textSelection?: ResourceTextPosition & { readonly requestId: number }
+  preparedClose?: (signal: AbortSignal) => Promise<boolean>
+  textSelection?: (ResourceTextPosition & { readonly requestId: number }) | undefined
   navigationController?: AbortController | undefined
   descriptor: ResourceDescriptor
   handlerId: ResourceHandlerId | undefined
@@ -138,7 +135,8 @@ interface HandlerSelection {
   current(): boolean
 }
 
-interface PersistedResourceView {
+/** Released feature metadata; native occurrence and layout identities are not included. */
+export interface PersistedResourceView {
   readonly textSelection?: ResourceTextPosition
   readonly format: 1
   readonly ref: ResourceRef
@@ -168,6 +166,8 @@ export interface ResourceWorkbenchOptions {
   /** @param path Prepared destination. @returns Explicit overwrite approval; omission rejects replacement. */
   readonly confirmSaveAsOverwrite?: (path: string) => boolean | Promise<boolean>
   readonly confirmHandlerSwitch?: (snapshot: ReturnType<FileViewerService['snapshot']>) => boolean | Promise<boolean>
+  /** Localized notice when disk publication preceded a failed native identity change. */
+  readonly describeWrittenCopy?: (message: string) => string
 }
 
 const ASSOCIATIONS_KEY = 'dsh-resource-workbench:associations:1'
@@ -242,7 +242,8 @@ function jsonSafeLocation(location: ResourceDescriptor['location']): ResourceDes
   }
 }
 
-function parsePersisted(value: unknown): PersistedResourceView | undefined {
+/** @param value Archived feature metadata. @returns The validated source-bound resource descriptor, or undefined when unsupported. */
+export function parsePersisted(value: unknown): PersistedResourceView | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const row = value as Record<string, unknown>
   const ref = row.ref
@@ -312,6 +313,7 @@ export class ResourceWorkbenchRuntime {
   readonly documents: FileViewerService
   /** Language contributions shared by every editor view. */
   readonly editorLanguages = new EditorLanguageRegistry()
+  readonly #describeWrittenCopy: (message: string) => string
   readonly #host: ResourceViewHost
   readonly #storage: FileViewerBrowserStorage | undefined
   readonly #sources = new Map<ResourceSourceId, ResourceSource>()
@@ -328,6 +330,7 @@ export class ResourceWorkbenchRuntime {
 
   /** @param options - Sidebar host, persistence and text synchronization policy. */
   constructor(options: ResourceWorkbenchOptions) {
+    this.#describeWrittenCopy = options.describeWrittenCopy ?? (message => message)
     this.#host = options.host
     this.#confirmSaveAsOverwrite = options.confirmSaveAsOverwrite ?? (() => false)
     this.#confirmHandlerSwitch = options.confirmHandlerSwitch ?? (() => false)
@@ -346,6 +349,9 @@ export class ResourceWorkbenchRuntime {
     })
     this.#readAssociations()
   }
+
+  /** @param sourceId Exact resource source identity. @returns Whether its live provider can prepare recovery. */
+  hasSource(sourceId: ResourceSourceId): boolean { return this.#sources.has(sourceId) }
 
   /** Register a source and connect its text capability to the shared document store. */
   registerSource(source: ResourceSource): () => void {
@@ -503,7 +509,7 @@ export class ResourceWorkbenchRuntime {
   /** Open through an explicit choice, saved association, detected default or text fallback. */
   async open(descriptor: ResourceDescriptor, options: ResourceOpenOptions = {}): Promise<string> {
     this.#assertLive()
-    const request = options.navigation ?? this.#host.beginNavigation(descriptor.ref.sessionId, {
+    const request = options.navigation ?? await this.#host.beginNavigation(descriptor.ref.sessionId, {
       ...(options.target === undefined ? {} : { target: options.target }),
     })
     if (!request.current()) throw new Error('resource navigation cancelled')
@@ -511,22 +517,16 @@ export class ResourceWorkbenchRuntime {
     selection.signal.throwIfAborted()
     if (!request.current() || !selection.current()) throw new Error('resource navigation cancelled')
     const handlerId = selection.handlerId
-    const current = () => request.current() && selection.current()
-    const navigation: RightSidebarNavigation = {
-      signal: selection.signal,
-      current,
-      claim: id => current() && request.claim(id),
-      commit: (id, destination, apply) => current() && request.commit(id, destination, apply),
-    }
-    const targetGroup = options.target === undefined
-      ? undefined
-      : this.#host.resolveTarget(descriptor.ref.sessionId, options.target)
+    const navigation = request
+    const cancel = () => request.cancel(selection.signal.reason)
+    selection.signal.addEventListener('abort', cancel, { once: true })
+    const targetGroup = request.groupId
     if (options.sideBySide !== true) {
       const existing = options.target !== undefined && targetGroup === undefined
         ? undefined
         : this.#findView(descriptor.ref, handlerId, targetGroup)
       if (existing !== undefined) {
-        if (!navigation.claim(existing)) throw new Error('resource navigation cancelled')
+        if (!this.#host.claim(existing, navigation)) throw new Error('resource navigation cancelled')
         const existingView = this.#view(existing)
         const nextDescriptor = {
           ...existingView.descriptor,
@@ -536,17 +536,18 @@ export class ResourceWorkbenchRuntime {
           ...(descriptor.size === undefined ? {} : { size: descriptor.size }),
           ...(descriptor.location === undefined ? {} : { location: descriptor.location }),
         }
-        const accepted = navigation.commit(existing, {
+        const previous = { descriptor: existingView.descriptor, textSelection: existingView.textSelection }
+        const accepted = await this.#host.commit(existing, {
           descriptor: persistedDescriptor(nextDescriptor, handlerId, options.textSelection ?? existingView.textSelection),
           title: descriptor.name,
           pin: options.preview === false,
-        }, () => {
+        }, { apply: () => {
           existingView.descriptor = nextDescriptor
-          if (options.textSelection !== undefined) {
-            existingView.textSelection = { ...options.textSelection, requestId: ++this.#selectionRequest }
-          }
-        })
-        if (!accepted) throw new Error('resource navigation cancelled')
+          existingView.published = undefined
+          if (options.textSelection !== undefined) existingView.textSelection = { ...options.textSelection, requestId: ++this.#selectionRequest }
+        }, rollback: () => { Object.assign(existingView, previous); existingView.published = undefined } }, navigation)
+        selection.signal.removeEventListener('abort', cancel)
+        if (accepted.status !== 'opened') throw new Error('resource navigation cancelled')
         this.#notify(existingView)
         return existing
       }
@@ -577,27 +578,31 @@ export class ResourceWorkbenchRuntime {
       textAttachRequest: undefined,
       checkpointSuppressed: false,
     }
-    this.#views.set(viewId, view)
     try {
-      await this.#host.open(descriptor.ref.sessionId, {
+      if (this.#usesText(handlerId) && source !== undefined) view.documentId = await this.documents.open(toTextRef(descriptor.ref), descriptor.size)
+      selection.signal.throwIfAborted()
+      const result = await this.#host.open(descriptor.ref.sessionId, {
         id: viewId,
         viewId: RESOURCE_WORKBENCH_VIEW_ID,
         title: descriptor.name,
         restoreDescriptor: persistedDescriptor(descriptor, handlerId, options.textSelection),
-        onClose: () => this.#canClose(viewId),
+        onClose: (reason, signal) => this.#requestClose(viewId, reason, signal),
         onClosed: () => { this.#finalizeClose(viewId) },
         onNavigate: (descriptor, navigation) => this.#restoreNavigation(viewId, descriptor, navigation),
       }, {
         ...(options.target === undefined ? {} : { target: options.target }),
         ...(options.preview === undefined ? {} : { preview: options.preview }),
         navigation,
+        publication: { apply: () => { this.#views.set(viewId, view) }, rollback: () => { this.#views.delete(viewId) } },
       })
+      if (result.status !== 'opened') throw new Error(`resource-workbench: native open ${result.status}`)
       if (this.#usesText(handlerId) && source !== undefined) await this.#attachText(viewId, view)
       return viewId
     } catch (error: unknown) {
       this.#views.delete(viewId)
+      if (view.documentId !== undefined && ![...this.#views.values()].some(other => other.documentId === view.documentId)) this.documents.release(view.documentId)
       throw error
-    }
+    } finally { selection.signal.removeEventListener('abort', cancel) }
   }
 
   /** Open a source link through its declared routing capability. */
@@ -609,7 +614,7 @@ export class ResourceWorkbenchRuntime {
   async navigateTo(viewId: string, target: ResourceNavigationTarget, navigation?: RightSidebarNavigation): Promise<'committed' | 'cancelled' | 'unhandled'> {
     if (navigation !== undefined && !navigation.current()) return 'cancelled'
     if (!this.#views.has(viewId)) return 'unhandled'
-    if (navigation !== undefined && !navigation.claim(viewId)) return 'cancelled'
+    if (navigation !== undefined && !this.#host.claim(viewId, navigation)) return 'cancelled'
     return await this.#navigate(viewId, target, navigation) ? 'committed' : 'cancelled'
   }
 
@@ -622,7 +627,7 @@ export class ResourceWorkbenchRuntime {
       return
     }
     const request = { sessionId: view.descriptor.ref.sessionId, path: href, viewId, sourceInstanceId: viewId, replace: 'current' as const }
-    const navigation = this.#host.beginNavigation(request.sessionId, { request, sourceInstanceId: viewId })
+    const navigation = await this.#host.beginNavigation(request.sessionId, { request, sourceInstanceId: viewId })
     try {
       const target = await source.resolveLink(view.descriptor.ref, href, navigation.signal)
       if (!navigation.current() || this.#views.get(viewId) !== view || this.#sources.get(view.descriptor.ref.sourceId) !== source) return
@@ -663,7 +668,7 @@ export class ResourceWorkbenchRuntime {
   ): Promise<boolean> {
     const view = this.#view(viewId)
     if (view.saveAsController !== undefined) return false
-    const transition = navigation ?? this.#host.beginNavigation(view.descriptor.ref.sessionId, { sourceInstanceId: viewId })
+    const transition = navigation ?? await this.#host.beginNavigation(view.descriptor.ref.sessionId, { sourceInstanceId: viewId })
     view.navigationController?.abort(new Error('resource navigation superseded'))
     const controller = new AbortController()
     view.navigationController = controller
@@ -677,7 +682,6 @@ export class ResourceWorkbenchRuntime {
     try {
       const target = await this.#resolveNavigation(viewId, targetRequest, AbortSignal.any([controller.signal, transition.signal]))
       if (!current()) return false
-      if (target.descriptor.ref.sessionId !== view.descriptor.ref.sessionId) throw new Error('resource-workbench: cross-Session navigation is unavailable')
       const available = this.#available(target.descriptor)
       const restored = restoration?.handlerId
       const explicit = target.textSelection !== undefined ? TEXT_RESOURCE_HANDLER_ID
@@ -688,43 +692,49 @@ export class ResourceWorkbenchRuntime {
       const handlerId = selection.handlerId
       if (refKey(view.descriptor.ref) === refKey(target.descriptor.ref) && view.handlerId === handlerId) {
         const descriptor = persistedDescriptor(view.descriptor, handlerId, target.textSelection ?? view.textSelection)
-        const accepted = transition.commit(viewId, { descriptor, title: view.descriptor.name }, () => {
-          if (target.textSelection !== undefined) view.textSelection = { ...target.textSelection, requestId: ++this.#selectionRequest }
-        })
-        if (accepted) this.#notify(view)
-        return accepted
+        const previous = view.textSelection
+        const accepted = await this.#host.commit(viewId, { descriptor, title: view.descriptor.name }, {
+          apply: () => { if (target.textSelection !== undefined) view.textSelection = { ...target.textSelection, requestId: ++this.#selectionRequest }; view.published = undefined },
+          rollback: () => { view.textSelection = previous; view.published = undefined },
+        }, transition)
+        if (accepted.status === 'opened') this.#notify(view)
+        return accepted.status === 'opened'
       }
-      if (!await this.#acceptGuards(view) || !current()) return false
       if (this.#usesText(handlerId)) {
         destinationId = await this.documents.open(toTextRef(target.descriptor.ref), target.descriptor.size)
         if (!current()) return false
       }
-      if (originalDocumentId !== undefined && destinationId !== originalDocumentId
-        && ![...this.#views.entries()].some(([id, other]) => id !== viewId && other.documentId === originalDocumentId)
-        && !await this.documents.canClose(originalDocumentId)) return false
-      if (!current()) return false
-      committed = transition.commit(viewId, {
-        descriptor: persistedDescriptor(target.descriptor, handlerId, target.textSelection),
-        title: target.descriptor.name, resourceMissing: false,
-      }, () => {
-        this.#stopBytes(view, new Error('resource navigation'))
-        view.textSubscription?.()
-        view.textSubscription = undefined
-        view.closeGuards.clear()
-        view.descriptor = target.descriptor
-        view.documentId = destinationId
-        view.handlerId = handlerId
-        view.handlerStates = new Map()
-        view.handlerModule = undefined
-        view.handlerRequest = undefined
-        view.handlerStatus = handlerId === undefined ? 'choice' : 'loading'
-        view.failure = undefined
-        view.resourceMissing = false
-        view.edited = false
-        if (target.textSelection === undefined) delete view.textSelection
-        else view.textSelection = { ...target.textSelection, requestId: ++this.#selectionRequest }
-      })
+      view.preparedClose = async signal => {
+        if (!await this.#acceptGuards(view) || !current() || signal.aborted) return false
+        return originalDocumentId === undefined || destinationId === originalDocumentId
+          || [...this.#views.entries()].some(([id, other]) => id !== viewId && other.documentId === originalDocumentId)
+          || await this.documents.canClose(originalDocumentId)
+      }
+      const previous = { descriptor: view.descriptor, documentId: view.documentId, handlerId: view.handlerId,
+        handlerStates: view.handlerStates, handlerModule: view.handlerModule, handlerRequest: view.handlerRequest,
+        handlerStatus: view.handlerStatus, failure: view.failure, resourceMissing: view.resourceMissing,
+        edited: view.edited, textSelection: view.textSelection }
+      const cancel = () => transition.cancel(selection!.signal.reason)
+      selection.signal.addEventListener('abort', cancel, { once: true })
+      let result: SidebarRightOpenResult
+      try {
+        result = await this.#host.commit(viewId, {
+          descriptor: persistedDescriptor(target.descriptor, handlerId, target.textSelection),
+          sourceSessionId: target.descriptor.ref.sessionId, title: target.descriptor.name, resourceMissing: false,
+        }, { apply: () => {
+          Object.assign(view, { descriptor: target.descriptor, documentId: destinationId, handlerId,
+            handlerStates: new Map(), handlerModule: undefined, handlerRequest: undefined,
+            handlerStatus: handlerId === undefined ? 'choice' : 'loading', failure: undefined,
+            resourceMissing: false, edited: false, textSelection: target.textSelection === undefined ? undefined
+              : { ...target.textSelection, requestId: ++this.#selectionRequest }, published: undefined })
+        }, rollback: () => { Object.assign(view, previous); view.published = undefined } }, transition)
+      } finally { selection.signal.removeEventListener('abort', cancel); delete view.preparedClose }
+      committed = result.status === 'opened'
       if (!committed) return false
+      this.#stopBytes(view, new Error('resource navigation'))
+      view.textSubscription?.()
+      view.textSubscription = undefined
+      view.closeGuards.clear()
       if (destinationId !== undefined) {
         this.documents.setPresented(destinationId, true)
         view.textSubscription = this.documents.subscribe(destinationId, () => { this.#syncTextDescriptor(viewId, view) })
@@ -739,7 +749,7 @@ export class ResourceWorkbenchRuntime {
       return false
     } finally {
       if (!committed && !this.#disposed && destinationId !== undefined && destinationId !== originalDocumentId
-        && ![...this.#views.values()].some(other => other.documentId === destinationId)) this.documents.discard(destinationId)
+        && ![...this.#views.values()].some(other => other.documentId === destinationId)) this.documents.release(destinationId)
       if (view.navigationController === controller) view.navigationController = undefined
     }
   }
@@ -797,25 +807,38 @@ export class ResourceWorkbenchRuntime {
       this.#publishActionFailure(view, `Handler "${handlerId}" is no longer available for this resource.`)
       return
     }
+    const previousHandler = view.handlerId
+    const previous = { handlerId: view.handlerId, handlerModule: view.handlerModule, handlerRequest: view.handlerRequest,
+      failure: view.failure, handlerStatus: view.handlerStatus, documentId: view.documentId }
+    let preparedDocumentId = view.documentId
+    let committed = false
     try {
-      this.#host.update(view.descriptor.ref.sessionId, viewId, {
-        title: view.descriptor.name,
-        restoreDescriptor: persistedDescriptor(view.descriptor, handlerId, view.textSelection),
-      })
+      const handler = this.#handlers.get(handlerId)
+      const source = this.#sources.get(view.descriptor.ref.sourceId)
+      if (handler === undefined || source === undefined) throw new Error('resource-workbench: prepared handler or source is unavailable')
+      const signal = AbortSignal.any([this.#lifetime.signal, this.#registrationLifetimes.get(handler)!.signal, this.#registrationLifetimes.get(source)!.signal])
+      const navigation = await this.#host.beginNavigation(view.descriptor.ref.sessionId, { sourceInstanceId: viewId, signal })
+      if (this.#usesText(handlerId) && preparedDocumentId === undefined) preparedDocumentId = await this.documents.open(toTextRef(view.descriptor.ref), view.descriptor.size)
+      signal.throwIfAborted()
+      const result = await this.#host.commit(viewId, {
+        title: view.descriptor.name, descriptor: persistedDescriptor(view.descriptor, handlerId, view.textSelection),
+      }, { apply: () => { Object.assign(view, { handlerId, documentId: preparedDocumentId, handlerModule: undefined, handlerRequest: undefined,
+        failure: undefined, handlerStatus: this.#sources.has(view.descriptor.ref.sourceId) ? 'loading' : 'source-unavailable', published: undefined }) },
+        rollback: () => { Object.assign(view, previous); view.published = undefined } }, navigation)
+      committed = result.status === 'opened'
+      if (!committed) return
     } catch (error: unknown) {
       if (this.#transitionCurrent(viewId, view, generation)) this.#publishActionFailure(view, failureMessage(error))
       return
+    } finally {
+      if (!committed && preparedDocumentId !== undefined && preparedDocumentId !== previous.documentId
+        && ![...this.#views.values()].some(other => other.documentId === preparedDocumentId)) this.documents.release(preparedDocumentId)
     }
     if (!this.#transitionCurrent(viewId, view, generation)) return
-    if (this.#usesText(view.handlerId) && !this.#usesText(handlerId) && view.documentId !== undefined
+    if (this.#usesText(previousHandler) && !this.#usesText(handlerId) && view.documentId !== undefined
       && !this.#hasOtherTextView(viewId, view.documentId)) this.documents.setPresented(view.documentId, false)
     this.#stopBytes(view, new Error('resource handler switched'))
     view.closeGuards.clear()
-    view.handlerId = handlerId
-    view.handlerModule = undefined
-    view.handlerRequest = undefined
-    view.failure = undefined
-    view.handlerStatus = this.#sources.has(view.descriptor.ref.sourceId) ? 'loading' : 'source-unavailable'
     this.#notify(view)
     if (this.#usesText(handlerId) && view.handlerStatus !== 'source-unavailable') {
       await this.#attachText(viewId, view)
@@ -1061,18 +1084,28 @@ export class ResourceWorkbenchRuntime {
     view.saveAsController = controller
     view.transitionGeneration++
     let destinationId: string | undefined
+    let written = false
+    const lifetime = AbortSignal.any([controller.signal, this.#lifetime.signal, this.#registrationLifetimes.get(source)!.signal])
+    let targetLifetime: AbortSignal | undefined
+    const cancel = () => controller.abort(targetLifetime?.reason ?? lifetime.reason)
+    lifetime.addEventListener('abort', cancel, { once: true })
     view.failure = undefined
     this.#notify(view)
     try {
+      const navigation = await this.#host.beginNavigation(view.descriptor.ref.sessionId, { sourceInstanceId: viewId, signal: lifetime })
       const target = await source.prepareTextSaveAs(view.descriptor.ref, path, controller.signal)
       controller.signal.throwIfAborted()
-      if (target.descriptor.ref.sessionId !== view.descriptor.ref.sessionId || target.descriptor.ref.sourceId !== source.id) {
-        throw new Error('resource-workbench: Save As destination must belong to the same Session and source')
+      if (target.descriptor.ref.sessionId !== view.descriptor.ref.sessionId || !this.#sources.has(target.descriptor.ref.sourceId)) {
+        throw new Error('resource-workbench: Save As destination must belong to the exact Session and a registered source')
       }
+      targetLifetime = this.#registrationLifetimes.get(this.#sources.get(target.descriptor.ref.sourceId)!)!.signal
+      targetLifetime.throwIfAborted()
+      targetLifetime.addEventListener('abort', cancel, { once: true })
       if (target.exists && !await this.#confirmSaveAsOverwrite(target.descriptor.ref.resourceId)) return
       controller.signal.throwIfAborted()
       const documentId = await this.documents.saveAs(originalId, toTextRef(target.descriptor.ref), async (text, signal) => {
         const saved = await source.saveTextAs!(view.descriptor.ref, target, text, signal)
+        written = true
         return { ...saved, title: target.descriptor.name,
           ...(target.descriptor.location === undefined ? {} : { location: target.descriptor.location }) }
       }, controller.signal)
@@ -1080,13 +1113,15 @@ export class ResourceWorkbenchRuntime {
       controller.signal.throwIfAborted()
       const saved = this.documents.snapshot(documentId)
       const descriptor = { ...target.descriptor, ...(saved.sizeBytes === undefined ? {} : { size: saved.sizeBytes }) }
-      this.#host.update(descriptor.ref.sessionId, viewId, {
-        title: descriptor.name, resourceMissing: false, restoreDescriptor: persistedDescriptor(descriptor, view.handlerId, view.textSelection),
-      })
+      const previous = { descriptor: view.descriptor, documentId: view.documentId, resourceMissing: view.resourceMissing }
+      view.preparedClose = async signal => !signal.aborted
+      const result = await this.#host.commit(viewId, { title: descriptor.name, resourceMissing: false,
+        descriptor: persistedDescriptor(descriptor, view.handlerId, view.textSelection) }, {
+        apply: () => { view.descriptor = descriptor; view.documentId = documentId; view.resourceMissing = false; view.published = undefined },
+        rollback: () => { Object.assign(view, previous); view.published = undefined },
+      }, navigation)
+      if (result.status !== 'opened') throw new Error(`resource-workbench: copy was written, but native identity publication ${result.status}; original view retained`)
       view.textSubscription?.()
-      view.descriptor = descriptor
-      view.documentId = documentId
-      view.resourceMissing = false
       view.textSubscription = this.documents.subscribe(documentId, () => { this.#syncTextDescriptor(viewId, view) })
       this.markEdited(viewId)
       this.#notify(view)
@@ -1095,9 +1130,14 @@ export class ResourceWorkbenchRuntime {
       }
     } catch (error: unknown) {
       if (!this.#disposed && destinationId !== undefined && destinationId !== originalId
-        && ![...this.#views.values()].some(other => other.documentId === destinationId)) this.documents.discard(destinationId)
-      if (this.#views.get(viewId) === view && !controller.signal.aborted) this.#publishActionFailure(view, failureMessage(error))
+        && ![...this.#views.values()].some(other => other.documentId === destinationId)) this.documents.release(destinationId)
+      if (this.#views.get(viewId) === view && (written || !controller.signal.aborted)) {
+        this.#publishActionFailure(view, written ? this.#describeWrittenCopy(failureMessage(error)) : failureMessage(error))
+      }
     } finally {
+      delete view.preparedClose
+      lifetime.removeEventListener('abort', cancel)
+      targetLifetime?.removeEventListener('abort', cancel)
       if (view.saveAsController === controller) view.saveAsController = undefined
     }
   }
@@ -1219,6 +1259,12 @@ export class ResourceWorkbenchRuntime {
     await this.#host.close(view.descriptor.ref.sessionId, viewId)
   }
 
+  async #requestClose(viewId: string, reason: 'close' | 'replace' | 'navigate', signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted()
+    if (reason === 'navigate') return this.#views.get(viewId)?.preparedClose?.(signal) ?? true
+    return this.#canClose(viewId)
+  }
+
   async #canClose(viewId: string): Promise<boolean> {
     const view = this.#views.get(viewId)
     if (view === undefined) return true
@@ -1267,9 +1313,7 @@ export class ResourceWorkbenchRuntime {
       if (persisted === undefined || persisted.ref.sessionId !== context.sessionId) {
         throw new Error('resource-workbench: invalid persisted resource descriptor')
       }
-      if (this.#views.has(context.instanceId)) {
-        throw new Error(`resource-workbench: duplicate restored view "${context.instanceId}"`)
-      }
+      if (this.#views.has(context.instanceId)) return undefined
       const descriptor: ResourceDescriptor = {
         ref: persisted.ref,
         name: persisted.name,
@@ -1301,15 +1345,23 @@ export class ResourceWorkbenchRuntime {
         textAttachRequest: undefined,
         checkpointSuppressed: true,
       }
-      this.#views.set(context.instanceId, view)
       if (this.#usesText(persisted.handlerId) && this.#sources.has(descriptor.ref.sourceId)) {
-        await this.#attachText(context.instanceId, view)
+        view.documentId = await this.documents.open(toTextRef(descriptor.ref), descriptor.size)
       }
+      const release = () => {
+        if (this.#views.get(context.instanceId) !== view && view.documentId !== undefined
+          && ![...this.#views.values()].some(other => other.documentId === view.documentId)) this.documents.release(view.documentId)
+      }
+      if (context.signal.aborted) { release(); context.signal.throwIfAborted() }
+      context.signal.addEventListener('abort', release, { once: true })
       return {
-        onClose: () => this.#canClose(context.instanceId),
-        onClosed: () => { this.#finalizeClose(context.instanceId) },
-        onRestored: () => { this.#checkpointRestoredView(context.instanceId, view) },
-        onNavigate: (descriptor, navigation) => this.#restoreNavigation(context.instanceId, descriptor, navigation),
+        publication: { apply: () => { this.#views.set(context.instanceId, view) }, rollback: () => { this.#views.delete(context.instanceId) } },
+        callbacks: {
+          onClose: (reason, signal) => this.#requestClose(context.instanceId, reason, signal),
+          onClosed: () => { this.#finalizeClose(context.instanceId) },
+          onRestored: () => { context.signal.removeEventListener('abort', release); void this.#attachText(context.instanceId, view); this.#checkpointRestoredView(context.instanceId, view) },
+          onNavigate: (descriptor, navigation) => this.#restoreNavigation(context.instanceId, descriptor, navigation),
+        },
       }
     })
   }
@@ -1355,6 +1407,8 @@ export class ResourceWorkbenchRuntime {
   async #performAttachText(viewId: string, view: ViewRecord): Promise<void> {
     if (view.documentId !== undefined) {
       this.documents.setPresented(view.documentId, true)
+      view.textSubscription ??= this.documents.subscribe(view.documentId, () => { this.#syncTextDescriptor(viewId, view) })
+      this.#syncTextDescriptor(viewId, view)
       view.handlerStatus = 'loading'
       this.#notify(view)
       return

@@ -316,7 +316,8 @@ const DEFAULT_AUTOMATION = Object.freeze({ autoUpdate: false, autoSave: false })
 const GLOBAL_AUTOMATION_KEY = 'dsh-resource-workbench:automation-defaults:1'
 const DRAFT_FORMAT_VERSION = 1
 
-interface PersistedDraft {
+/** Released browser draft data retained under its original document identity. */
+export interface PersistedDraft {
   readonly format: typeof DRAFT_FORMAT_VERSION
   readonly baseText: string
   readonly localText: string
@@ -363,7 +364,8 @@ function draftKey(ref: FileViewerDocumentRef): string {
   return `dsh-file-viewer:draft:${keyOf(ref)}`
 }
 
-function parseDraft(raw: string): PersistedDraft | undefined {
+/** @param raw Original browser draft JSON. @returns Valid released draft data, or undefined for unsupported fields; malformed JSON throws. */
+export function parseDraft(raw: string): PersistedDraft | undefined {
   const value: unknown = JSON.parse(raw)
   if (typeof value !== 'object' || value === null) return undefined
   const candidate = value as Record<string, unknown>

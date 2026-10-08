@@ -11,11 +11,24 @@ function harness(t) {
   const values = new Map()
   const opened = []
   const host = {
-    beginNavigation: (_session, options) => {
-      const signal = options?.signal ?? new AbortController().signal
-      return { signal, current: () => !signal.aborted, claim: () => !signal.aborted, commit: (_id, _destination, apply) => { if (signal.aborted) return false; apply?.(); return true } }
+    beginNavigation: async (sessionId, options) => {
+      const controller = new AbortController()
+      const signal = options?.signal === undefined ? controller.signal : AbortSignal.any([options.signal, controller.signal])
+      return { groupId: 'group', sourceSessionId: sessionId, signal, current: () => !signal.aborted,
+        cancel: reason => controller.abort(reason), claim: () => !signal.aborted }
     },
-    open: async (_session, input, options) => { if (!options.navigation.current()) throw new Error('cancelled'); opened.push(input); return input.id },
+    claim: (_id, navigation) => navigation.current(),
+    commit: async (_id, _destination, publication, navigation) => {
+      if (!navigation.current()) return { status: 'stale' }
+      publication?.apply({ groupId: 'group' })
+      return { status: 'opened', groupId: 'group' }
+    },
+    open: async (_session, input, options) => {
+      if (!options.navigation.current()) throw new Error('cancelled')
+      options.publication.apply({ groupId: 'group' })
+      opened.push(input)
+      return { status: 'opened', groupId: 'group' }
+    },
     resolveTarget: () => undefined, update: () => {}, pin: () => {}, group: () => 'group', close: async () => {},
   }
   const runtime = new ResourceWorkbenchRuntime({ host, storage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } })
@@ -80,7 +93,7 @@ test('automatic detection errors, cancellation and registration unload never ope
       const pending = new Promise(resolve => { complete = resolve })
       const handlerOff = runtime.registerHandler(handler('video', { match: () => ({ role: 'default' }), detect: async (_descriptor, inspection) => { inspectSignal = inspection.signal; entered(); return pending } }))
       const controller = new AbortController()
-      const navigation = { signal: controller.signal, current: () => !controller.signal.aborted, claim: () => true, commit: () => true }
+      const navigation = { groupId: 'group', sourceSessionId: descriptor.ref.sessionId, signal: controller.signal, current: () => !controller.signal.aborted, cancel: reason => controller.abort(reason), claim: () => true }
       const opening = runtime.open(descriptor, { navigation })
       await started
       if (cause === 'source') sourceOff()
@@ -111,8 +124,9 @@ test('registration unload during the Host close decision cannot commit the prepa
     entered()
     await decision
     if (!options.navigation.current()) throw new Error('cancelled before commit')
+    options.publication.apply({ groupId: 'group' })
     opened.push(input)
-    return input.id
+    return { status: 'opened', groupId: 'group' }
   }
   const opening = runtime.open(descriptor)
   await started
@@ -198,4 +212,21 @@ test('releasing an unpresented text document retains its recoverable draft and s
   assert.equal(documents.snapshot(reopened).text, 'recoverable local')
   documents.discard(reopened)
   assert.equal(values.has('dsh-file-viewer:draft:["private-source","probe","/private/movie.ts"]'), false)
+})
+
+
+test('vetoed native preview preparation retains original Base and Local without publishing a business view', async t => {
+  const { runtime, host, opened, values } = harness(t)
+  const key = 'dsh-file-viewer:draft:["private-source","probe","/private/movie.ts"]'
+  const original = JSON.stringify({ format: 1, baseText: 'base', localText: 'draft' })
+  values.set(key, original)
+  runtime.registerSource({ id: 'probe', readText: async () => ({ text: 'base' }) })
+  runtime.registerHandler(handler('text', { document: 'text', supports: capability => capability.text }))
+  host.open = async () => ({ status: 'vetoed' })
+  await assert.rejects(runtime.open(descriptor, { handlerId: 'text' }), /native open vetoed/)
+  assert.equal(opened.length, 0)
+  assert.equal(runtime.documents.find(descriptor.ref), undefined)
+  const retained = JSON.parse(values.get(key))
+  assert.equal(retained.baseText, 'base')
+  assert.equal(retained.localText, 'draft')
 })
