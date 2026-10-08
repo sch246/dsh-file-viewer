@@ -1,15 +1,16 @@
-/** Shared editor appearance over the Host's existing settings provider and document. */
-import type { Context } from '@deepseek-ai/cordis'
+/** Theme metadata over native live configuration and the active profile patch. */
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { SettingsProvider, SettingsScope } from '@deepseek-ai/dsh-settings'
+import type {} from '@deepseek-ai/dsh-settings'
 import { z } from 'zod'
 import { FileViewerThemeLoader } from './editor-themes.ts'
 import type { FileViewerEditorPreferences, FileViewerEditorSettingsSnapshot, FileViewerEditorSettingsUpdate } from './types.ts'
 
-const preferencesSchema: Schema<FileViewerEditorPreferences> = Schema.object({
-  fontFamily: Schema.string().default('ui-monospace, SFMono-Regular, Consolas, monospace'),
+/** Native live Config fields for shared editor appearance. */
+export const editorPreferencesSchema = Schema.object({
+  fontFamily: Schema.string().min(1).pattern(/\S/).default('ui-monospace, SFMono-Regular, Consolas, monospace'),
   fontSize: Schema.number().min(8).max(40).default(13),
-  theme: Schema.string().default('auto'),
+  theme: Schema.string().min(1).pattern(/\S/).default('auto'),
 })
 const updateSchema = z.object({
   fontFamily: z.string().min(1).optional(),
@@ -17,46 +18,38 @@ const updateSchema = z.object({
   theme: z.string().min(1).optional(),
 }).strict()
 
-/** Namespace owner; the provider alone persists settings and watches external document edits. */
+/** Theme metadata reader over the native live Config reference. */
 export class FileViewerEditorSettings {
-  private readonly scope: SettingsScope<FileViewerEditorPreferences>
-  private readonly provider: SettingsProvider
   private readonly themes = new FileViewerThemeLoader()
 
-  /** @param ctx Viewer plugin context with the shared settings provider injected. */
-  constructor(ctx: Context) {
-    this.provider = ctx.settings
-    this.scope = this.provider.register('file-viewer', preferencesSchema, {
-      applies: 'live',
-      validate: value => {
-        if (value.fontFamily.trim() === '' || value.theme.trim() === '') throw new Error('file-viewer: editor fontFamily and theme must not be empty')
-      },
-    })
-  }
+  /** @param ctx Viewer context with native Config forms. @param preferences Live appearance reference owned by this plugin's Config. */
+  constructor(private readonly ctx: Context, private readonly preferences: Volatile<FileViewerEditorPreferences>) {}
 
   /** @returns Current shared preferences, decoded theme and actual provider document location. */
   async snapshot(): Promise<FileViewerEditorSettingsSnapshot> {
-    const preferences = this.scope.get()
+    const preferences = this.preferences.get()
     return {
       preferences,
-      themeData: await this.themes.load(preferences.theme, this.provider.documentPath),
+      themeData: await this.themes.load(preferences.theme, this.ctx.settings.documentPath),
       themeChoices: this.themes.choices(),
-      documentPath: this.provider.documentPath ?? null,
+      documentPath: this.ctx.settings.documentPath,
     }
   }
 
-  /** @param request Partial appearance update. @returns Committed settings; invalid themes fail before persistence. */
-  async update(request: FileViewerEditorSettingsUpdate): Promise<FileViewerEditorSettingsSnapshot> {
+  /** @param request Proposed appearance changes. @returns Parsed fields after custom theme validation; persists nothing. */
+  async validate(request: FileViewerEditorSettingsUpdate): Promise<FileViewerEditorSettingsUpdate> {
     const patch = updateSchema.parse(request)
-    if (patch.theme !== undefined) await this.themes.load(patch.theme, this.provider.documentPath)
-    await this.scope.update(patch)
-    return this.snapshot()
+    if (patch.fontFamily?.trim() === '' || patch.theme?.trim() === '') throw new Error('file-viewer: editor fontFamily and theme must not be empty')
+    if (patch.theme !== undefined) await this.themes.load(patch.theme, this.ctx.settings.documentPath)
+    return {
+      ...(patch.fontFamily === undefined ? {} : { fontFamily: patch.fontFamily }),
+      ...(patch.fontSize === undefined ? {} : { fontSize: patch.fontSize }),
+      ...(patch.theme === undefined ? {} : { theme: patch.theme }),
+    }
   }
 
-  /** @returns Prepared provider document path for opening in the browser workbench. @throws If the configured provider has no local document. */
+  /** @returns The active profile patch for opening in the browser workbench. */
   async document(): Promise<string> {
-    const path = await this.provider.prepareDocument()
-    if (path === undefined) throw new Error('file-viewer: the settings provider has no local document')
-    return path
+    return this.ctx.settings.prepareDocument()
   }
 }

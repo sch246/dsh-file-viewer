@@ -18,7 +18,7 @@ export interface FileViewerMetadata {
   readonly hugeFileBytes: number
 }
 
-/** Shared editor appearance stored in the Host settings document's file-viewer namespace. */
+/** Shared editor appearance stored in the viewer entry's editorPreferences Config field. */
 export interface FileViewerEditorPreferences {
   readonly fontFamily: string
   readonly fontSize: number

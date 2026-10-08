@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@dsh-external/dsh-user-files/remote'
+import type {} from '@dsh-external/dsh-user-files/client'
 import { openWorkspaceFile } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@dsh-external/dsh-user-files/file-location'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -11,6 +12,8 @@ import { FilesystemResourceSource } from './filesystem-source.ts'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-modules/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { FileViewerEditorPreferences } from '../types.ts'
 import type {} from '@dsh-external/dsh-right-sidebar/client'
 import { asFileViewerEditorModule } from './editor-module.ts'
 import { EditorPreferencesModel } from './editor-preferences.ts'
@@ -138,10 +141,19 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
   })
   const service: ResourceWorkbenchClientService = createResourceWorkbenchClientService(runtime)
   ctx.provide('resourceWorkbench', service)
+  const editorForm = ctx.configForms.get<{ editorPreferences: FileViewerEditorPreferences }>('dsh-file-viewer')
   const editorPreferences = new EditorPreferencesModel({
     editorSettings: async () => valueOf(await ctx.remote.fileViewer.editorSettings()),
-    setEditorSettings: async update => valueOf(await ctx.remote.fileViewer.setEditorSettings(update)),
+    setEditorSettings: async update => {
+      const validated = valueOf(await ctx.remote.fileViewer.validateEditorSettings(update))
+      const accepted = await editorForm.mutate(Object.entries(validated).map(([field, value]) => ({
+        op: 'set' as const, path: ['editorPreferences', field], value,
+      })))
+      if (!accepted) throw new Error(t('editorSettingsFailed'))
+      return valueOf(await ctx.remote.fileViewer.editorSettings())
+    },
   })
+  const offEditorForm = ctx.effect(() => editorForm.subscribe(() => { void editorPreferences.refresh() }))
   const openEditorConfiguration = async (viewId: string): Promise<void> => {
     const path = valueOf(await ctx.remote.fileViewer.editorSettingsDocument())
     const { sessionId } = runtime.snapshot(viewId).descriptor.ref
@@ -282,6 +294,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     offImageHandler()
     offTextHandler()
     offSource()
+    offEditorForm()
     editorPreferences.dispose()
     runtime.dispose()
   }
@@ -290,7 +303,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
 /** @param ctx Browser Client context. @returns Plugin disposer after registration completes. */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(fileViewerRemote)
-  const runtime = ctx.inject(['slots', 'locale', 'modules', 'rightSidebar', 'sessions', 'remote.session', 'remote.userFiles', 'remote.fileViewer'], registerRuntime)
+  const runtime = ctx.inject(['slots', 'locale', 'modules', 'configForms', 'rightSidebar', 'sessions', 'remote.session', 'remote.userFiles', 'remote.fileViewer'], registerRuntime)
   try {
     await runtime
   } catch (error: unknown) {

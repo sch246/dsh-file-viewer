@@ -4,8 +4,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VIEWER_PACKAGE="$ROOT/packages/dsh-file-viewer"
 EDITOR_PACKAGE="$ROOT/packages/dsh-file-viewer-editor"
-VIEWER_NAME='@dsh-external/dsh-file-viewer'
-EDITOR_NAME='@dsh-external/dsh-file-viewer-editor'
 CHECKOUT="${DSH_CHECKOUT:?setup: set DSH_CHECKOUT to an explicit Harness checkout}"
 PROFILE="${DSH_PROFILE:?setup: set DSH_PROFILE to an explicit profile name}"
 PROFILE_HOME="${DSH_HOME:?set DSH_HOME to the selected Harness home}"
@@ -18,7 +16,7 @@ if [ ! -f "$CHECKOUT/package.json" ] || ! git -C "$CHECKOUT" rev-parse --is-insi
 fi
 
 run_dsh() {
-  (cd "$CHECKOUT" && DSH_HOME="$PROFILE_HOME" node --import tsx/esm apps/cli/src/bin.ts "$@")
+  (cd "$CHECKOUT" && DSH_HOME="$PROFILE_HOME" node apps/cli/lib/bin.js "$@")
 }
 
 run_plugin() {
@@ -27,36 +25,19 @@ run_plugin() {
 
 verify_profile_install() {
   node "$ROOT/scripts/profile-peers.mjs" verify "$PROFILE_DIR"
-  run_plugin why "$VIEWER_NAME"
-  run_plugin why "$EDITOR_NAME"
-  node - "$PROFILE_DIR/package.json" <<'NODE'
-const manifest = require(process.argv[2])
-const viewer = '@dsh-external/dsh-file-viewer'
-const editor = '@dsh-external/dsh-file-viewer-editor'
-if (typeof manifest.dependencies?.[viewer] !== 'string') throw new Error(`profile dependency missing: ${viewer}`)
-if (typeof manifest.dependencies?.[editor] !== 'string') throw new Error(`profile dependency missing: ${editor}`)
-const bundles = manifest.dsh?.profile?.bundles ?? []
-if (bundles.filter(value => value === viewer).length !== 1) throw new Error(`profile bundle must contain ${viewer} exactly once`)
-if (bundles.includes(editor)) throw new Error(`${editor} is a plain dependency, not a profile bundle`)
-NODE
-  grep -Fq "$VIEWER_NAME" "$PROFILE_DIR/pnpm-lock.yaml"
-  grep -Fq "$EDITOR_NAME" "$PROFILE_DIR/pnpm-lock.yaml"
-  test "$(realpath "$PROFILE_DIR/node_modules/$VIEWER_NAME")" = "$(realpath "$VIEWER_PACKAGE")"
-  test "$(realpath "$PROFILE_DIR/node_modules/$EDITOR_NAME")" = "$(realpath "$EDITOR_PACKAGE")"
-  local dump
-  dump="$(run_dsh --profile "$PROFILE" --dump-config)"
-  grep -Fq "$VIEWER_NAME" <<<"$dump"
-  grep -Fq "$EDITOR_NAME" <<<"$dump"
+  node "$ROOT/scripts/profile-state.mjs" --installed
 }
 
 case "$MODE" in
   --check)
+    node "$ROOT/scripts/profile-state.mjs" --check
     test -f "$VIEWER_PACKAGE/package.json"
     test -f "$EDITOR_PACKAGE/package.json"
     echo 'setup: viewer and editor package sources are present'
     echo 'setup: inspection only; no profile, build artifact, Harness source, or service was changed'
     ;;
   --install)
+    node "$ROOT/scripts/profile-state.mjs" --check
     DSH_CHECKOUT="$CHECKOUT" bash "$ROOT/scripts/build-host.sh"
     peer_sources="$(node "$ROOT/scripts/profile-peers.mjs" prepare "$PROFILE_DIR")"
     peer_packages=()

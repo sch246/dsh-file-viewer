@@ -14,7 +14,7 @@
       "path": "../../harness/vendor/cordis"
     },
     {
-      "path": "../../harness/packages/client/locale"
+      "path": "../../harness/packages/client/locale/tsconfig.client.json"
     },
     {
       "path": "../../harness/packages/client/modules"
@@ -35,13 +35,16 @@
       "path": "../../harness/packages/api/session-controller/tsconfig.client.json"
     },
     {
-      "path": "../../harness/packages/client/ui-chat"
+      "path": "../../harness/packages/client/ui-chat/tsconfig.client.json"
     },
     {
       "path": "../../harness/packages/typert/protocol"
     },
     {
       "path": "../../harness/packages/client/ui-primitives"
+    },
+    {
+      "path": "../../harness/packages/client/ui-settings/tsconfig.client.json"
     }
   ]
 }

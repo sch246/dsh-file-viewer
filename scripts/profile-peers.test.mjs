@@ -13,9 +13,9 @@ for (const format of ['directory', 'tarball']) {
     mkdirSync(directory)
     const profile = join(root, 'profile')
     for (const [name, version, expectedError] of [
-      ['@dsh-external/dsh-right-sidebar', '0.0.1', undefined],
+      ['@dsh-external/dsh-right-sidebar', '0.2.0', undefined],
       ['@dsh-external/dsh-right-sidebar', '1.0.0', /does not satisfy viewer peer/],
-      ['different-package', '0.0.1', /Expected @dsh-external\/dsh-right-sidebar/],
+      ['different-package', '0.2.0', /Expected @dsh-external\/dsh-right-sidebar/],
     ]) {
       writeFileSync(join(directory, 'package.json'), JSON.stringify({ name, version }))
       const source = format === 'directory' ? directory : join(root, 'sidebar.tgz')
@@ -46,14 +46,14 @@ test('refuses a provider without the required segmented-read API before profile 
   mkdirSync(sidebar, { recursive: true })
   const manifest = JSON.stringify({ dependencies: { '@dsh-external/dsh-user-files': '0.1.0' }, dsh: { profile: { bundles: ['@dsh-external/dsh-user-files'] } } })
   writeFileSync(join(root, 'package.json'), manifest)
-  writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: '@dsh-external/dsh-right-sidebar', version: '0.0.1' }))
-  for (const version of ['0.1.4', '0.1.5']) {
+  writeFileSync(join(sidebar, 'package.json'), JSON.stringify({ name: '@dsh-external/dsh-right-sidebar', version: '0.2.0' }))
+  for (const version of ['0.1.13', '0.1.14']) {
     writeFileSync(join(provider, 'package.json'), JSON.stringify({ name: '@dsh-external/dsh-user-files', version }))
     const result = spawnSync(process.execPath, [join(import.meta.dirname, 'profile-peers.mjs'), 'prepare', root], { encoding: 'utf8' })
     assert.equal(result.signal, null)
-    if (version === '0.1.4') {
+    if (version === '0.1.13') {
       assert.notEqual(result.status, 0)
-      assert.match(result.stderr, /0\.1\.4.*\^0\.1\.5|\^0\.1\.5.*0\.1\.4/)
+      assert.match(result.stderr, /0\.1\.13.*\^0\.1\.14|\^0\.1\.14.*0\.1\.13/)
       assert.equal(result.stdout, '')
     } else assert.equal(result.status, 0, result.stderr)
   }

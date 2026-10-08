@@ -22,10 +22,10 @@ export class FileViewerRemote extends TypertRemoteService {
     return this.settingsRequest(() => this.settings.snapshot())
   }
 
-  /** @param request Fields to merge into the shared settings namespace. @returns Committed appearance and decoded theme. */
-  @Remote('setEditorSettings')
-  setEditorSettings(request: FileViewerEditorSettingsUpdate): Promise<FileViewerEditorSettingsSnapshot> {
-    return this.settingsRequest(() => this.settings.update(request))
+  /** @param request Proposed native editor appearance fields. @returns Validated fields; writes use the native Config form. */
+  @Remote('validateEditorSettings')
+  validateEditorSettings(request: FileViewerEditorSettingsUpdate): Promise<FileViewerEditorSettingsUpdate> {
+    return this.settingsRequest(() => this.settings.validate(request))
   }
 
   /** @returns Actual prepared settings document path for the browser workbench; invokes no native opener. */
