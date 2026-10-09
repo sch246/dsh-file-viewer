@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -67,7 +67,7 @@ function splitFrontMatter(text: string): { metadata?: string; body: string } {
 }
 
 /** Render Markdown and sanitized HTML while keeping shared code highlighting and copy controls. */
-export function MarkdownContent({ text, streaming, allowHtml, copyLabel, copiedLabel, footnotes, onOpenFile }: {
+export const MarkdownContent = memo(function MarkdownContent({ text, streaming, allowHtml, copyLabel, copiedLabel, footnotes, onOpenFile }: {
   readonly text: string
   readonly streaming: boolean
   readonly allowHtml: boolean
@@ -104,4 +104,4 @@ export function MarkdownContent({ text, streaming, allowHtml, copyLabel, copiedL
     <Markdown remarkPlugins={remarkPlugins} rehypePlugins={allowHtml ? htmlPlugins : literalPlugins}
       remarkRehypeOptions={{ footnoteLabel: footnotes }} components={components} urlTransform={previewUrl}>{source.body}</Markdown>
   </>
-}
+})
