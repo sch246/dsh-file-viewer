@@ -19,6 +19,7 @@ import type {
 import {
   ResourceWorkbenchRuntime,
   type ResourceViewHost,
+  type ResourceViewDestination,
 } from './workbench.ts'
 
 /** @param instanceId Business identity. @param descriptor Released feature JSON. @returns Native-owned feature metadata. */
@@ -28,10 +29,35 @@ function metadataFor(instanceId: string, descriptor: unknown): JsonValue {
   return { instanceId, viewId: 'resource-workbench', restoreDescriptor }
 }
 
-/** Map relative feature placement to native center or edge opening. @param ctx Client context with the sole workspace-file facade. @param rightSidebar Native feature face. @returns Prepared resource participant over native transactions. */
+/** Resolve relative feature placement through native panes and capture it for prepared opening. @param ctx Client context with the sole workspace-file facade. @param rightSidebar Native feature face. @returns Prepared resource participant over native transactions. */
 export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarFeatures): ResourceViewHost {
   const native = rightSidebar.native
   const target = (viewId: string) => rightSidebar.targetForInstance(viewId)
+  type SplitDirection = 'left' | 'right' | 'top' | 'bottom'
+  const placements = new WeakMap<RightSidebarNavigation, {
+    readonly target: ResourceOpenOptions['target']
+    readonly destination: ResourceViewDestination | undefined
+    readonly splitDirection?: SplitDirection
+  }>()
+  const resolveDestination: ResourceViewHost['resolveDestination'] = (navigation, requested) => {
+    const retained = placements.get(navigation)
+    if (retained !== undefined && (requested === undefined || retained.target === requested)) return retained.destination
+    if (requested === undefined) {
+      const destination = { groupId: navigation.groupId }
+      placements.set(navigation, { target: requested, destination })
+      return destination
+    }
+    const origin = 'groupId' in requested ? native.resolvePaneTarget(navigation.groupId, requested.groupId)
+      : rightSidebar.targetForInstance(requested.fromInstanceId, navigation.groupId)
+    if (origin === undefined) throw new Error('resource-workbench: native destination is stale')
+    const direction = 'direction' in requested ? requested.direction : 'center'
+    const edge = direction === 'up' ? 'top' : direction === 'down' ? 'bottom' : direction
+    const adjacent = edge === 'center' ? origin : native.adjacentPaneTarget(navigation.groupId, origin.paneId, edge)
+    if (!navigation.claim(adjacent ?? origin)) throw new Error('resource-workbench: native destination is stale')
+    const destination = adjacent === undefined ? undefined : { groupId: navigation.groupId, paneId: adjacent.paneId }
+    placements.set(navigation, { target: requested, destination, ...(edge !== 'center' && adjacent === undefined ? { splitDirection: edge } : {}) })
+    return destination
+  }
   const requireTarget = (viewId: string) => {
     const captured = target(viewId)
     if (captured === undefined) throw new Error(`resource-workbench: native target "${viewId}" is unavailable`)
@@ -48,17 +74,12 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
     openWorkspaceFile: request => openWorkspaceFile(ctx, request),
     open: async (sessionId, input, options) => {
       const navigation = options.navigation ?? await native.beginSourceNavigation(sessionId)
-      if (options.target !== undefined) {
-        const captured = 'groupId' in options.target ? native.resolvePaneTarget(navigation.groupId, options.target.groupId)
-          : rightSidebar.targetForInstance(options.target.fromInstanceId, navigation.groupId)
-        if (captured === undefined || !navigation.claim(captured)) throw new Error('resource-workbench: native destination is stale')
-      }
-      const direction = options.target !== undefined && 'direction' in options.target ? options.target.direction : 'center'
-      const splitDirection = direction === 'up' ? 'top' : direction === 'down' ? 'bottom' : direction
+      resolveDestination(navigation, options.target)
+      const splitDirection = placements.get(navigation)!.splitDirection
       return navigation.open({ type: 'resource', address: `dsh-resource://feature/${encodeURIComponent(input.viewId)}/${encodeURIComponent(input.id)}`,
         options: { kind: input.viewId, ...(options.preview === undefined ? {} : { preview: options.preview }),
-          preferNewPane: splitDirection !== 'center',
-          ...splitDirection === 'center' ? {} : { splitDirection } },
+          preferNewPane: splitDirection !== undefined,
+          ...splitDirection === undefined ? {} : { splitDirection } },
       }, { content: { metadata: metadataFor(input.id, input.restoreDescriptor), title: input.title,
         ...(input.resourceMissing === undefined ? {} : { resourceMissing: input.resourceMissing }), callbacks: callbacks(input), publication: options.publication } })
     },
@@ -69,11 +90,7 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         ...(options.request === undefined ? {} : { request: options.request }),
       })
-      if (options.target !== undefined) {
-        const captured = 'groupId' in options.target ? native.resolvePaneTarget(navigation.groupId, options.target.groupId)
-          : rightSidebar.targetForInstance(options.target.fromInstanceId, navigation.groupId)
-        if (captured === undefined || !navigation.claim(captured)) throw new Error('resource-workbench: native destination is stale')
-      }
+      resolveDestination(navigation, options.target)
       return navigation
     },
     claim: (viewId, navigation) => {
@@ -99,7 +116,8 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
       }
     },
     pin: (_sessionId, viewId) => { native.pin(requireTarget(viewId)) },
-    group: (_sessionId, viewId) => target(viewId)?.groupId,
+    resolveDestination,
+    target: (viewId, navigation) => rightSidebar.targetForInstance(viewId, navigation.groupId),
     launch: async (sessionId, selectorId, selection) => {
       if (selectorId !== 'file-manager' || typeof selection !== 'object' || selection === null || !('path' in selection) || typeof selection.path !== 'string') {
         throw new Error('resource-workbench: this legacy selector has no native preparation entry')

@@ -1,4 +1,4 @@
-import type { SidebarRightNavigation as RightSidebarNavigation, SidebarRightPreparedPublication, SidebarRightOpenResult, SidebarRightLayoutGroupId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { SidebarRightNavigation as RightSidebarNavigation, SidebarRightPreparedPublication, SidebarRightOpenResult, SidebarRightLayoutGroupId, SidebarRightTarget } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { EditorLanguageRegistry } from './editor-languages.ts'
 import type { TextBlockPolicy } from './text-document.ts'
 import type { FileViewerTextChange } from './editor-module.ts'
@@ -42,6 +42,12 @@ export const RESOURCE_WORKBENCH_VIEW_ID = 'resource-workbench'
 export const TEXT_RESOURCE_HANDLER_ID = ResourceHandlerId('text')
 /** Built-in byte-preserving image handler. */
 export const IMAGE_RESOURCE_HANDLER_ID = ResourceHandlerId('image')
+
+/** Captured native workspace, optionally restricted to one existing pane. */
+export interface ResourceViewDestination {
+  readonly groupId: SidebarRightLayoutGroupId
+  readonly paneId?: SidebarRightTarget['paneId']
+}
 
 /** Sidebar methods needed by the resource-opening runtime. */
 export interface ResourceViewHost {
@@ -88,7 +94,10 @@ export interface ResourceViewHost {
     },
   ): void
   pin(sessionId: SessionId, viewId: string): void
-  group(sessionId: SessionId, viewId: string): SidebarRightLayoutGroupId | undefined
+  /** @param navigation Captured native request. @param target Requested pane or relative direction. @returns Reusable destination; absence requires a new edge pane. */
+  resolveDestination(navigation: RightSidebarNavigation, target?: ResourceOpenTarget): ResourceViewDestination | undefined
+  /** @param viewId Business view. @param navigation Captured native workspace. @returns Its live target within that workspace. */
+  target(viewId: string, navigation: RightSidebarNavigation): SidebarRightTarget | undefined
   launch(sessionId: SessionId, selectorId: string, selection?: unknown): Promise<void>
   registerRestorer(viewId: string, restore: (context: { readonly sessionId: SessionId; readonly instanceId: string; readonly descriptor: unknown; readonly signal: AbortSignal }) => Promise<{
     readonly publication?: SidebarRightPreparedPublication
@@ -510,6 +519,7 @@ export class ResourceWorkbenchRuntime {
       ...(options.target === undefined ? {} : { target: options.target }),
     })
     if (!request.current()) throw new Error('resource navigation cancelled')
+    const destination = this.#host.resolveDestination(request, options.target)
     const selection = await this.#selectHandler(descriptor, options.textSelection === undefined ? options.handlerId : TEXT_RESOURCE_HANDLER_ID, request.signal)
     selection.signal.throwIfAborted()
     if (!request.current() || !selection.current()) throw new Error('resource navigation cancelled')
@@ -517,11 +527,8 @@ export class ResourceWorkbenchRuntime {
     const navigation = request
     const cancel = () => request.cancel(selection.signal.reason)
     selection.signal.addEventListener('abort', cancel, { once: true })
-    const targetGroup = request.groupId
-    if (options.sideBySide !== true) {
-      const existing = options.target !== undefined && targetGroup === undefined
-        ? undefined
-        : this.#findView(descriptor.ref, handlerId, targetGroup)
+    if (options.sideBySide !== true && destination !== undefined) {
+      const existing = this.#findView(descriptor.ref, handlerId, destination, navigation)
       if (existing !== undefined) {
         if (!this.#host.claim(existing, navigation)) throw new Error('resource navigation cancelled')
         const existingView = this.#view(existing)
@@ -537,7 +544,7 @@ export class ResourceWorkbenchRuntime {
         const accepted = await this.#host.commit(existing, {
           descriptor: persistedDescriptor(nextDescriptor, handlerId, options.textSelection ?? existingView.textSelection),
           title: descriptor.name,
-          pin: options.preview === false,
+          ...(options.preview === false ? { pin: true } : {}),
         }, { apply: () => {
           existingView.descriptor = nextDescriptor
           existingView.published = undefined
@@ -1633,10 +1640,12 @@ export class ResourceWorkbenchRuntime {
     return undefined
   }
 
-  #findView(ref: ResourceRef, handlerId: ResourceHandlerId | undefined, groupId: string | undefined): string | undefined {
+  #findView(ref: ResourceRef, handlerId: ResourceHandlerId | undefined, destination: ResourceViewDestination, navigation: RightSidebarNavigation): string | undefined {
     for (const [viewId, view] of this.#views) {
       if (refKey(view.descriptor.ref) !== refKey(ref) || view.handlerId !== handlerId) continue
-      if (groupId === undefined || this.#host.group(ref.sessionId, viewId) === groupId) return viewId
+      const target = this.#host.target(viewId, navigation)
+      if (target?.groupId === destination.groupId
+        && (destination.paneId === undefined || target.paneId === destination.paneId)) return viewId
     }
     return undefined
   }

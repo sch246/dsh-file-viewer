@@ -29,7 +29,9 @@ function harness(t) {
       opened.push(input)
       return { status: 'opened', groupId: 'group' }
     },
-    resolveTarget: () => undefined, update: () => {}, pin: () => {}, group: () => 'group', close: async () => {},
+    resolveDestination: navigation => ({ groupId: navigation.groupId }),
+    target: (_viewId, navigation) => ({ groupId: navigation.groupId, paneId: 'pane' }),
+    update: () => {}, pin: () => {}, close: async () => {},
   }
   const runtime = new ResourceWorkbenchRuntime({ host, storage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) } })
   t.after(() => runtime.dispose())
