@@ -3,7 +3,7 @@ export const NS = 'file-viewer'
 
 /** Complete product-copy key set for generic controls and the text editor. */
 export type FileViewerLocaleKey =
-  | 'confirmSaveAsOverwrite'
+  | 'resourceWorkbench' | 'writtenCopy' | 'confirmSaveAsOverwrite'
   | 'saveAs' | 'saveAsPath' | 'saveAsFailed' | 'sourceSaveUnavailable' | 'chooseLocalFonts' | 'localFontsUnavailable' | 'localFonts' | 'chooseFont' | 'editorTheme' | 'themeAuto' | 'themeCustom' | 'themePath' | 'applyTheme' | 'openEditorConfiguration' | 'editorSettingsSaving' | 'editorSettingsFailed' | 'themeFailed'
   | 'searchReplacedLine' | 'searchReplacedMatches'
   | 'editorSettings' | 'font' | 'fontSize' | 'language' | 'languageAuto' | 'languagePlain' | 'languageFailed' | 'searchFind' | 'searchReplace' | 'searchNext' | 'searchPrevious' | 'searchAll' | 'searchMatchCase' | 'searchRegexp' | 'searchWord' | 'searchReplaceOne' | 'searchReplaceAll' | 'searchClose' | 'searchCurrentMatch' | 'searchOnLine' | 'searchGoToLine' | 'searchGo'
@@ -37,6 +37,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 export const en: Record<FileViewerLocaleKey, string> = {
+  resourceWorkbench: 'Resource viewer',
+  writtenCopy: 'The copy was written; the original view and draft are retained',
   confirmSaveAsOverwrite: 'Overwrite the existing destination file?',
   saveAs: 'Save as…',
   saveAsPath: 'Save as: enter the destination file path',
@@ -167,6 +169,8 @@ export const en: Record<FileViewerLocaleKey, string> = {
 }
 
 export const zh: Record<FileViewerLocaleKey, string> = {
+  resourceWorkbench: '资源查看器',
+  writtenCopy: '副本已写入；原视图和草稿仍然保留',
   confirmSaveAsOverwrite: '覆盖已存在的目标文件吗？',
   saveAs: '另存为…',
   saveAsPath: '另存为：请输入目标文件路径',

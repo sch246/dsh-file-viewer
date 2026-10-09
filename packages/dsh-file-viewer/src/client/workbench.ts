@@ -242,7 +242,7 @@ function jsonSafeLocation(location: ResourceDescriptor['location']): ResourceDes
   }
 }
 
-/** @param value Archived feature metadata. @returns The validated source-bound resource descriptor, or undefined when unsupported. */
+/** @param value Persisted native resource metadata. @returns The validated source-bound resource descriptor, or undefined when unsupported. */
 export function parsePersisted(value: unknown): PersistedResourceView | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const row = value as Record<string, unknown>
@@ -349,9 +349,6 @@ export class ResourceWorkbenchRuntime {
     })
     this.#readAssociations()
   }
-
-  /** @param sourceId Exact resource source identity. @returns Whether its live provider can prepare recovery. */
-  hasSource(sourceId: ResourceSourceId): boolean { return this.#sources.has(sourceId) }
 
   /** Register a source and connect its text capability to the shared document store. */
   registerSource(source: ResourceSource): () => void {
