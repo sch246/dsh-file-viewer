@@ -232,3 +232,25 @@ test('vetoed native preview preparation retains original Base and Local without 
   assert.equal(retained.baseText, 'base')
   assert.equal(retained.localText, 'draft')
 })
+
+test('existing resource reuse requests native reveal and permanent pin without unpinning previews', async t => {
+  const { runtime, host, opened } = harness(t)
+  runtime.registerSource({ id: 'probe', getStream: async () => ({}) })
+  runtime.registerHandler(handler('video', { match: () => ({ role: 'default' }) }))
+  const commits = [], originalCommit = host.commit
+  host.commit = async (id, destination, publication, navigation) => {
+    commits.push({ id, destination })
+    return originalCommit(id, destination, publication, navigation)
+  }
+  const id = await runtime.open(descriptor, { preview: true })
+  assert.equal(await runtime.open(descriptor, { preview: false }), id)
+  assert.equal(commits[0].id, id)
+  assert.equal(commits[0].destination.reveal, true)
+  assert.equal(commits[0].destination.pin, true)
+  assert.equal(await runtime.open(descriptor, { preview: true }), id)
+  assert.equal(commits[1].destination.reveal, true)
+  assert.equal(Object.hasOwn(commits[1].destination, 'pin'), false)
+  assert.equal(opened.length, 1)
+  await runtime.navigateTo(id, { descriptor })
+  assert.equal(Object.hasOwn(commits[2].destination, 'reveal'), false)
+})

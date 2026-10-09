@@ -82,7 +82,8 @@ export interface ResourceViewHost {
   }): Promise<void>
   beginNavigation(sessionId: SessionId, options?: { readonly target?: ResourceOpenTarget; readonly sourceInstanceId?: string; readonly signal?: AbortSignal; readonly request?: object }): Promise<RightSidebarNavigation>
   claim(viewId: string, navigation: RightSidebarNavigation): boolean
-  commit(viewId: string, destination: { readonly descriptor: unknown; readonly title?: string; readonly resourceMissing?: boolean; readonly pin?: boolean; readonly sourceSessionId?: SessionId }, publication: SidebarRightPreparedPublication | undefined, navigation: RightSidebarNavigation): Promise<SidebarRightOpenResult>
+  /** @param viewId Retained business view. @param destination Prepared metadata and optional native reveal/pin intent. @param publication Reversible feature state. @param navigation Captured native request. @returns Native committed or unchanged settlement. */
+  commit(viewId: string, destination: { readonly descriptor: unknown; readonly title?: string; readonly resourceMissing?: boolean; readonly pin?: boolean; readonly reveal?: boolean; readonly sourceSessionId?: SessionId }, publication: SidebarRightPreparedPublication | undefined, navigation: RightSidebarNavigation): Promise<SidebarRightOpenResult>
   update(
     sessionId: SessionId,
     viewId: string,
@@ -544,6 +545,7 @@ export class ResourceWorkbenchRuntime {
         const accepted = await this.#host.commit(existing, {
           descriptor: persistedDescriptor(nextDescriptor, handlerId, options.textSelection ?? existingView.textSelection),
           title: descriptor.name,
+          reveal: true,
           ...(options.preview === false ? { pin: true } : {}),
         }, { apply: () => {
           existingView.descriptor = nextDescriptor

@@ -102,6 +102,7 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
       ...(destination.title === undefined ? {} : { title: destination.title }),
       ...(destination.resourceMissing === undefined ? {} : { resourceMissing: destination.resourceMissing }),
       ...(destination.pin === undefined ? {} : { pin: destination.pin }),
+      ...(destination.reveal === undefined ? {} : { reveal: destination.reveal }),
       ...(destination.sourceSessionId === undefined ? {} : { sourceSessionId: destination.sourceSessionId }),
     }, publication),
     update: (_sessionId, viewId, update) => {
