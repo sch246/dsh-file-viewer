@@ -28,7 +28,7 @@ function metadataFor(instanceId: string, descriptor: unknown): JsonValue {
   return { instanceId, viewId: 'resource-workbench', restoreDescriptor }
 }
 
-/** @param ctx Client context with the sole workspace-file facade. @param rightSidebar Native feature face. @returns Prepared resource participant over native transactions. */
+/** Map relative feature placement to native center or edge opening. @param ctx Client context with the sole workspace-file facade. @param rightSidebar Native feature face. @returns Prepared resource participant over native transactions. */
 export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarFeatures): ResourceViewHost {
   const native = rightSidebar.native
   const target = (viewId: string) => rightSidebar.targetForInstance(viewId)
@@ -52,13 +52,13 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
         const captured = 'groupId' in options.target ? native.resolvePaneTarget(navigation.groupId, options.target.groupId)
           : rightSidebar.targetForInstance(options.target.fromInstanceId, navigation.groupId)
         if (captured === undefined || !navigation.claim(captured)) throw new Error('resource-workbench: native destination is stale')
-        if ('direction' in options.target && options.target.direction !== 'center' && options.target.direction !== 'right') {
-          throw new Error('resource-workbench: native sidebar supports center or right placement')
-        }
       }
+      const direction = options.target !== undefined && 'direction' in options.target ? options.target.direction : 'center'
+      const splitDirection = direction === 'up' ? 'top' : direction === 'down' ? 'bottom' : direction
       return navigation.open({ type: 'resource', address: `dsh-resource://feature/${encodeURIComponent(input.viewId)}/${encodeURIComponent(input.id)}`,
         options: { kind: input.viewId, ...(options.preview === undefined ? {} : { preview: options.preview }),
-          preferNewPane: options.target !== undefined && 'direction' in options.target && options.target.direction === 'right' },
+          preferNewPane: splitDirection !== 'center',
+          ...splitDirection === 'center' ? {} : { splitDirection } },
       }, { content: { metadata: metadataFor(input.id, input.restoreDescriptor), title: input.title,
         ...(input.resourceMissing === undefined ? {} : { resourceMissing: input.resourceMissing }), callbacks: callbacks(input), publication: options.publication } })
     },
