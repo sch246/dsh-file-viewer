@@ -585,7 +585,6 @@ export class ResourceWorkbenchRuntime {
       checkpointSuppressed: false,
     }
     try {
-      if (this.#usesText(handlerId) && source !== undefined) view.documentId = await this.documents.open(toTextRef(descriptor.ref), descriptor.size)
       selection.signal.throwIfAborted()
       const result = await this.#host.open(descriptor.ref.sessionId, {
         id: viewId,
@@ -706,10 +705,7 @@ export class ResourceWorkbenchRuntime {
         if (accepted.status === 'opened') this.#notify(view)
         return accepted.status === 'opened'
       }
-      if (this.#usesText(handlerId)) {
-        destinationId = await this.documents.open(toTextRef(target.descriptor.ref), target.descriptor.size)
-        if (!current()) return false
-      }
+      if (this.#usesText(handlerId)) destinationId = this.documents.find(toTextRef(target.descriptor.ref))
       view.preparedClose = async signal => {
         if (!await this.#acceptGuards(view) || !current() || signal.aborted) return false
         return originalDocumentId === undefined || destinationId === originalDocumentId
@@ -719,7 +715,7 @@ export class ResourceWorkbenchRuntime {
       const previous = { descriptor: view.descriptor, documentId: view.documentId, handlerId: view.handlerId,
         handlerStates: view.handlerStates, handlerModule: view.handlerModule, handlerRequest: view.handlerRequest,
         handlerStatus: view.handlerStatus, failure: view.failure, resourceMissing: view.resourceMissing,
-        edited: view.edited, textSelection: view.textSelection }
+        edited: view.edited, textSelection: view.textSelection, textAttachRequest: view.textAttachRequest }
       const cancel = () => transition.cancel(selection!.signal.reason)
       selection.signal.addEventListener('abort', cancel, { once: true })
       let result: SidebarRightOpenResult
@@ -729,7 +725,7 @@ export class ResourceWorkbenchRuntime {
           sourceSessionId: target.descriptor.ref.sessionId, title: target.descriptor.name, resourceMissing: false,
         }, { apply: () => {
           Object.assign(view, { descriptor: target.descriptor, documentId: destinationId, handlerId,
-            handlerStates: new Map(), handlerModule: undefined, handlerRequest: undefined,
+            handlerStates: new Map(), handlerModule: undefined, handlerRequest: undefined, textAttachRequest: undefined,
             handlerStatus: handlerId === undefined ? 'choice' : 'loading', failure: undefined,
             resourceMissing: false, edited: false, textSelection: target.textSelection === undefined ? undefined
               : { ...target.textSelection, requestId: ++this.#selectionRequest }, published: undefined })
@@ -741,14 +737,10 @@ export class ResourceWorkbenchRuntime {
       view.textSubscription?.()
       view.textSubscription = undefined
       view.closeGuards.clear()
-      if (destinationId !== undefined) {
-        this.documents.setPresented(destinationId, true)
-        view.textSubscription = this.documents.subscribe(destinationId, () => { this.#syncTextDescriptor(viewId, view) })
-        this.#syncTextDescriptor(viewId, view)
-      }
       this.#notify(view)
       if (originalDocumentId !== undefined && originalDocumentId !== destinationId
         && ![...this.#views.values()].some(other => other.documentId === originalDocumentId)) this.documents.discard(originalDocumentId)
+      if (this.#usesText(handlerId)) await this.#attachText(viewId, view)
       return true
     } catch (error: unknown) {
       if (current()) this.#publishActionFailure(view, failureMessage(error))
@@ -816,29 +808,22 @@ export class ResourceWorkbenchRuntime {
     const previousHandler = view.handlerId
     const previous = { handlerId: view.handlerId, handlerModule: view.handlerModule, handlerRequest: view.handlerRequest,
       failure: view.failure, handlerStatus: view.handlerStatus, documentId: view.documentId }
-    let preparedDocumentId = view.documentId
-    let committed = false
     try {
       const handler = this.#handlers.get(handlerId)
       const source = this.#sources.get(view.descriptor.ref.sourceId)
       if (handler === undefined || source === undefined) throw new Error('resource-workbench: prepared handler or source is unavailable')
       const signal = AbortSignal.any([this.#lifetime.signal, this.#registrationLifetimes.get(handler)!.signal, this.#registrationLifetimes.get(source)!.signal])
       const navigation = await this.#host.beginNavigation(view.descriptor.ref.sessionId, { sourceInstanceId: viewId, signal })
-      if (this.#usesText(handlerId) && preparedDocumentId === undefined) preparedDocumentId = await this.documents.open(toTextRef(view.descriptor.ref), view.descriptor.size)
       signal.throwIfAborted()
       const result = await this.#host.commit(viewId, {
         title: view.descriptor.name, descriptor: persistedDescriptor(view.descriptor, handlerId, view.textSelection),
-      }, { apply: () => { Object.assign(view, { handlerId, documentId: preparedDocumentId, handlerModule: undefined, handlerRequest: undefined,
+      }, { apply: () => { Object.assign(view, { handlerId, handlerModule: undefined, handlerRequest: undefined,
         failure: undefined, handlerStatus: this.#sources.has(view.descriptor.ref.sourceId) ? 'loading' : 'source-unavailable', published: undefined }) },
         rollback: () => { Object.assign(view, previous); view.published = undefined } }, navigation)
-      committed = result.status === 'opened'
-      if (!committed) return
+      if (result.status !== 'opened') return
     } catch (error: unknown) {
       if (this.#transitionCurrent(viewId, view, generation)) this.#publishActionFailure(view, failureMessage(error))
       return
-    } finally {
-      if (!committed && preparedDocumentId !== undefined && preparedDocumentId !== previous.documentId
-        && ![...this.#views.values()].some(other => other.documentId === preparedDocumentId)) this.documents.release(preparedDocumentId)
     }
     if (!this.#transitionCurrent(viewId, view, generation)) return
     if (this.#usesText(previousHandler) && !this.#usesText(handlerId) && view.documentId !== undefined
@@ -1364,21 +1349,16 @@ export class ResourceWorkbenchRuntime {
         textAttachRequest: undefined,
         checkpointSuppressed: true,
       }
-      if (this.#usesText(persisted.handlerId) && this.#sources.has(descriptor.ref.sourceId)) {
-        view.documentId = await this.documents.open(toTextRef(descriptor.ref), descriptor.size)
-      }
-      const release = () => {
-        if (this.#views.get(context.instanceId) !== view && view.documentId !== undefined
-          && ![...this.#views.values()].some(other => other.documentId === view.documentId)) this.documents.release(view.documentId)
-      }
-      if (context.signal.aborted) { release(); context.signal.throwIfAborted() }
-      context.signal.addEventListener('abort', release, { once: true })
+      context.signal.throwIfAborted()
       return {
         publication: this.#publication(context.instanceId, view),
         callbacks: {
           onClose: (reason, signal) => this.#requestClose(context.instanceId, reason, signal),
           onClosed: () => { this.#finalizeClose(context.instanceId) },
-          onRestored: () => { context.signal.removeEventListener('abort', release); void this.#attachText(context.instanceId, view); this.#checkpointRestoredView(context.instanceId, view) },
+          onRestored: () => {
+            if (this.#usesText(view.handlerId)) void this.#attachText(context.instanceId, view)
+            this.#checkpointRestoredView(context.instanceId, view)
+          },
           onNavigate: (descriptor, navigation) => this.#restoreNavigation(context.instanceId, descriptor, navigation),
         },
       }
@@ -1424,24 +1404,27 @@ export class ResourceWorkbenchRuntime {
   }
 
   async #performAttachText(viewId: string, view: ViewRecord): Promise<void> {
-    if (view.documentId !== undefined) {
-      this.documents.setPresented(view.documentId, true)
-      view.textSubscription ??= this.documents.subscribe(view.documentId, () => { this.#syncTextDescriptor(viewId, view) })
-      this.#syncTextDescriptor(viewId, view)
-      view.handlerStatus = 'loading'
-      this.#notify(view)
-      return
-    }
+    const ref = view.descriptor.ref
+    const current = () => this.#views.get(viewId) === view && view.descriptor.ref === ref
     try {
-      const documentId = await this.documents.open(toTextRef(view.descriptor.ref), view.descriptor.size)
-      if (this.#views.get(viewId) !== view) {
-        const shared = [...this.#views.values()].some(other => other.documentId === documentId)
-        if (!shared) this.documents.release(documentId)
-        return
+      if (view.documentId === undefined) {
+        const opening = this.documents.open(toTextRef(ref), view.descriptor.size)
+        // The document exists before its first read settles, so close can cancel it.
+        view.documentId = this.documents.find(toTextRef(ref))
+        if (view.documentId !== undefined) {
+          view.textSubscription ??= this.documents.subscribe(view.documentId, () => {
+            if (current()) this.#syncTextDescriptor(viewId, view)
+          })
+        }
+        this.#notify(view)
+        const documentId = await opening
+        if (!current()) return
+        view.documentId = documentId
       }
-      view.documentId = documentId
+      if (!current()) return
+      const documentId = view.documentId
       view.textSubscription ??= this.documents.subscribe(documentId, () => {
-        this.#syncTextDescriptor(viewId, view)
+        if (current()) this.#syncTextDescriptor(viewId, view)
       })
       this.#syncTextDescriptor(viewId, view)
       if (!this.#usesText(view.handlerId)) {
@@ -1452,20 +1435,13 @@ export class ResourceWorkbenchRuntime {
       view.handlerStatus = 'loading'
       this.#notify(view)
     } catch (error: unknown) {
-      if (this.#views.get(viewId) !== view) return
-      const documentId = this.documents.find(toTextRef(view.descriptor.ref))
-      if (documentId !== undefined && view.documentId === undefined) {
-        view.documentId = documentId
-        view.textSubscription ??= this.documents.subscribe(documentId, () => {
-          this.#syncTextDescriptor(viewId, view)
-        })
-      }
+      if (!current()) return
       this.#syncTextDescriptor(viewId, view)
       if (this.#usesText(view.handlerId)) {
         view.handlerStatus = 'failed'
         view.failure = failureMessage(error)
-      } else if (documentId !== undefined) {
-        if (!this.#hasOtherTextView(viewId, documentId)) this.documents.setPresented(documentId, false)
+      } else if (view.documentId !== undefined && !this.#hasOtherTextView(viewId, view.documentId)) {
+        this.documents.setPresented(view.documentId, false)
       }
       this.#notify(view)
     }

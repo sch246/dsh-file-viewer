@@ -254,3 +254,54 @@ test('existing resource reuse requests native reveal and permanent pin without u
   await runtime.navigateTo(id, { descriptor })
   assert.equal(Object.hasOwn(commits[2].destination, 'reveal'), false)
 })
+
+test('failed text decoding retains the committed file identity through open, navigation, switching and restore', async t => {
+  const { runtime, host, opened } = harness(t)
+  runtime.registerSource({ id: 'probe', readText: async () => { throw new Error('malformed UTF-8') }, getStream: async () => ({}) })
+  runtime.registerHandler(handler('text', { document: 'text', supports: capabilities => capabilities.text }))
+  runtime.registerHandler(handler('bytes'))
+  const id = await runtime.open(descriptor, { handlerId: 'text' })
+  assert.equal(opened.length, 1)
+  assert.equal(runtime.snapshot(id).handlerStatus, 'failed')
+  assert.match(runtime.snapshot(id).failure, /malformed UTF-8/)
+  const target = { ...descriptor, ref: { ...descriptor.ref, resourceId: '/private/other.bin' }, name: 'other.bin' }
+  assert.equal(await runtime.navigateTo(id, { descriptor: target }), 'committed')
+  assert.equal(runtime.snapshot(id).descriptor, target)
+  assert.equal(runtime.snapshot(id).handlerStatus, 'failed')
+  await runtime.switchHandler(id, 'bytes')
+  await runtime.switchHandler(id, 'text')
+  assert.equal(runtime.snapshot(id).handlerId, 'text')
+  let restore
+  host.registerRestorer = (_kind, callback) => { restore = callback; return () => {} }
+  runtime.registerRestorer()
+  const restored = await restore({ sessionId: descriptor.ref.sessionId, instanceId: 'restored',
+    descriptor: { format: 1, ...descriptor, handlerId: 'text' }, signal: new AbortController().signal })
+  restored.publication.apply()
+  restored.callbacks.onRestored()
+  await runtime.loadHandler('restored')
+  assert.equal(runtime.snapshot('restored').descriptor.ref.resourceId, descriptor.ref.resourceId)
+  assert.equal(runtime.textSnapshot('restored').status, 'failed')
+})
+
+test('a published file can close while text decoding is pending without retaining its document', async t => {
+  const { runtime, opened } = harness(t)
+  let started
+  const reading = new Promise(resolve => { started = resolve })
+  runtime.registerSource({ id: 'probe', readText: async (_ref, signal) => {
+    started()
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
+    })
+  } })
+  runtime.registerHandler(handler('text', { document: 'text', supports: capabilities => capabilities.text }))
+  const opening = runtime.open(descriptor, { handlerId: 'text' })
+  await reading
+  assert.equal(opened.length, 1)
+  const view = opened[0]
+  assert.notEqual(runtime.textDocumentId(view.id), undefined)
+  assert.equal(await view.onClose('close', new AbortController().signal), true)
+  view.onClosed()
+  await opening
+  assert.equal(runtime.documents.find(descriptor.ref), undefined)
+  assert.throws(() => runtime.snapshot(view.id), /unknown view/)
+})

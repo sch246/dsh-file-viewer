@@ -89,7 +89,8 @@ function pathSegments(path: string): readonly { readonly label: string; readonly
   return segments
 }
 
-function descriptor(path: string): NonNullable<ResourceLoadedText['descriptor']> {
+/** @param path Resolved filesystem path. @returns File name and full selectable location, independent of content reads. */
+export function filesystemDescriptor(path: string): NonNullable<ResourceLoadedText['descriptor']> {
   const segments = pathSegments(path)
   return {
     name: segments.at(-1)?.label ?? path,
@@ -102,7 +103,7 @@ function loadedBytes(document: UserFileBytesDocument): ResourceLoadedBytes {
   const binary = atob(document.dataBase64)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return { bytes, version: document.version, descriptor: descriptor(document.path) }
+  return { bytes, version: document.version, descriptor: filesystemDescriptor(document.path) }
 }
 
 function encodeBytes(bytes: Uint8Array): string {
@@ -176,7 +177,7 @@ export class FilesystemResourceSource implements ResourceSource {
         if (event.kind === 'chunk') text += event.text
         if (event.kind === 'complete') {
           if (await hashFileViewerText(text) !== event.canonicalHash) throw new Error('file-viewer: completed source hash mismatch')
-          result = { text, version: event.version, descriptor: { ...descriptor(ref.resourceId), size: event.sizeBytes } }
+          result = { text, version: event.version, descriptor: { ...filesystemDescriptor(ref.resourceId), size: event.sizeBytes } }
         }
       }
       if (result === undefined) throw new Error('file-viewer: incomplete text read')
@@ -194,7 +195,7 @@ export class FilesystemResourceSource implements ResourceSource {
           const item = await readResource(() => iterator.next())
           if (item.done) break
           yield item.value.kind === 'start'
-            ? { ...item.value, descriptor: { ...descriptor(ref.resourceId), size: item.value.sizeBytes } } : item.value
+            ? { ...item.value, descriptor: { ...filesystemDescriptor(ref.resourceId), size: item.value.sizeBytes } } : item.value
         }
       } finally { await iterator.return?.() }
     } }
@@ -271,7 +272,7 @@ export class FilesystemResourceSource implements ResourceSource {
   /** Resolve a destination through the independent authenticated filesystem provider. */
   async prepareTextSaveAs(ref: ResourceRef, path: string, signal: AbortSignal): Promise<ResourceTextSaveAsTarget> {
     const plan = await this.#gateway.prepareTextSaveAs(ref.sessionId, path, signal)
-    return { descriptor: { ...descriptor(plan.path), name: plan.name, ref: { ...ref, resourceId: plan.path } },
+    return { descriptor: { ...filesystemDescriptor(plan.path), name: plan.name, ref: { ...ref, resourceId: plan.path } },
       exists: plan.exists, ...(plan.revision === undefined ? {} : { version: plan.revision }) }
   }
 

@@ -3,6 +3,7 @@ export const NS = 'file-viewer'
 
 /** Complete product-copy key set for generic controls and the text editor. */
 export type FileViewerLocaleKey =
+  | 'download' | 'downloading' | 'downloadFailed'
   | 'resourceWorkbench' | 'writtenCopy' | 'confirmSaveAsOverwrite'
   | 'saveAs' | 'saveAsPath' | 'saveAsFailed' | 'sourceSaveUnavailable' | 'chooseLocalFonts' | 'localFontsUnavailable' | 'localFonts' | 'chooseFont' | 'editorTheme' | 'themeAuto' | 'themeCustom' | 'themePath' | 'applyTheme' | 'openEditorConfiguration' | 'editorSettingsSaving' | 'editorSettingsFailed' | 'themeFailed'
   | 'searchReplacedLine' | 'searchReplacedMatches'
@@ -37,6 +38,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 export const en: Record<FileViewerLocaleKey, string> = {
+  download: 'Download',
+  downloading: 'Downloading…',
+  downloadFailed: 'Download failed. Try again.',
   resourceWorkbench: 'Resource viewer',
   writtenCopy: 'The copy was written; the original view and draft are retained',
   confirmSaveAsOverwrite: 'Overwrite the existing destination file?',
@@ -169,6 +173,9 @@ export const en: Record<FileViewerLocaleKey, string> = {
 }
 
 export const zh: Record<FileViewerLocaleKey, string> = {
+  download: '下载',
+  downloading: '正在下载…',
+  downloadFailed: '下载失败，请重试',
   resourceWorkbench: '资源查看器',
   writtenCopy: '副本已写入；原视图和草稿仍然保留',
   confirmSaveAsOverwrite: '覆盖已存在的目标文件吗？',

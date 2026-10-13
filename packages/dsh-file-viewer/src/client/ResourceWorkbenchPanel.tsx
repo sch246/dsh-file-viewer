@@ -1,3 +1,4 @@
+import { FileDownloadButton } from './FileDownloadButton.tsx'
 import { formatFileSize } from './file-size.ts'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { RightbarViewOwnerProps } from '@dsh-external/dsh-right-sidebar/client'
@@ -16,9 +17,11 @@ function ResourceLocation({
   readonly service: ResourceWorkbenchClientService
   readonly label: string
 }) {
-  const location = service.snapshot(viewId).descriptor.location
+  const descriptor = service.snapshot(viewId).descriptor
+  const location = descriptor.location
   if (location === undefined || (location.label === undefined && location.segments === undefined)) {
-    return <nav className="dsh-file-viewer-location" aria-label={label}>{service.snapshot(viewId).descriptor.name}</nav>
+    const text = descriptor.ref.sourceId === 'filesystem' ? descriptor.ref.resourceId : descriptor.name
+    return <nav className="dsh-file-viewer-location" aria-label={label} title={text}>{text}</nav>
   }
   const selectable = location.selectable === true || location.selectorId !== undefined
   const segments = location.segments ?? []
@@ -131,6 +134,8 @@ export function ResourceWorkbenchPanel({ instanceId, service, t }: ResourceWorkb
         {state.descriptor.size !== undefined && <span className="dsh-resource-file-size" title={t('fileSize')}>
           {formatFileSize(state.descriptor.size, t('bytes'))}
         </span>}
+        {state.descriptor.ref.sourceId === 'filesystem' && <FileDownloadButton
+          key={JSON.stringify(state.descriptor.ref)} sessionId={state.descriptor.ref.sessionId} path={state.descriptor.ref.resourceId} t={t} />}
         <div className="dsh-resource-handler-picker" ref={menuRef}
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false) }}
           onKeyDown={event => {

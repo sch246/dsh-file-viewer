@@ -8,7 +8,9 @@ import { openWorkspaceFile } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@dsh-external/dsh-user-files/file-location'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import fileViewerRemote from '@dsh-external/dsh-file-viewer/remote'
-import { FilesystemResourceSource } from './filesystem-source.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
+import { NativeFileDownload } from './FileDownloadButton.tsx'
+import { FilesystemResourceSource, filesystemDescriptor } from './filesystem-source.ts'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-modules/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -138,6 +140,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     const { sessionId } = runtime.snapshot(viewId).descriptor.ref
     const resolved = valueOf(await ctx.remote.userFiles.resolve({ sessionId, path }))
     await runtime.open({
+      ...filesystemDescriptor(resolved.path),
       ref: { sessionId, sourceId: source.id, resourceId: resolved.path },
       name: resolved.name, kind: resolved.kind,
       ...(resolved.mediaType === undefined ? {} : { mediaType: resolved.mediaType }),
@@ -183,6 +186,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
   const resolveFile = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<ResourceDescriptor> => {
     const resolved = valueOf(await ctx.remote.userFiles.resolve({ sessionId, path }, signal))
     return {
+      ...filesystemDescriptor(resolved.path),
       ref: { sessionId, sourceId: source.id, resourceId: resolved.path },
       name: resolved.name, kind: resolved.kind,
       ...(resolved.mediaType === undefined ? {} : { mediaType: resolved.mediaType }),
@@ -228,7 +232,12 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     if (!navigation.current()) return
     const descriptor = await resolveFile(request.sessionId, request.path, navigation.signal)
     if (!navigation.current()) return
-    if (descriptor.kind !== 'file' || runtime.listOpenWith(descriptor).length === 0) return next()
+    if (descriptor.kind !== 'file') return next()
+    const choices = runtime.listOpenWith(descriptor)
+    const preferred = choices.some(choice => choice.associated || choice.resourceAssociated || choice.role === 'default')
+    const nativeBinary = ctx.get('documentPreviews')?.candidates(descriptor.ref.resourceId).some(candidate =>
+      candidate.binaryExtensions?.some(extension => descriptor.name.toLowerCase().endsWith('.' + extension.replace(/^\./, '').toLowerCase())))
+    if (request.textSelection === undefined && !preferred && nativeBinary) return next()
     const selection = request.textSelection
     if (request.replace === 'current' && request.viewId !== undefined) {
       const outcome = await runtime.navigateTo(request.viewId, {
@@ -260,6 +269,10 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     return () => { offLocale(); style.remove() }
   }, 'resource-workbench: locale and styles')
 
+  const offNativeDownload = ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({
+    name: 'sidebar.right.tab.document.actions', id: 'file-viewer-download', locale: NS,
+  }, NativeFileDownload))
+
   const offView = ctx.slots.inject('rightbar.view', () => ctx.slots.register({
     name: 'rightbar.view',
     id: RESOURCE_WORKBENCH_VIEW_ID,
@@ -273,6 +286,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     offRestorer()
     offNativeType()
     offView()
+    offNativeDownload()
     offPresentation()
     offStreamHandlers()
     offImageHandler()
