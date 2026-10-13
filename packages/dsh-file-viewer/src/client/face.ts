@@ -1,5 +1,6 @@
 import type { EditorLanguage } from './editor-languages.ts'
 import type { FileViewerTextChange } from './editor-module.ts'
+import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import { openWorkspaceFile } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Context } from '@deepseek-ai/cordis'
 import { readFeatureMetadata, type RightSidebarFeatures } from '@dsh-external/dsh-right-sidebar/client'
@@ -58,6 +59,15 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
     placements.set(navigation, { target: requested, destination, ...(edge !== 'center' && adjacent === undefined ? { splitDirection: edge } : {}) })
     return destination
   }
+  const placementFor = (navigation: RightSidebarNavigation, options: Pick<ResourceOpenOptions, 'target' | 'preview'>) => {
+    resolveDestination(navigation, options.target)
+    const splitDirection = placements.get(navigation)!.splitDirection
+    return {
+      ...(options.preview === undefined ? {} : { preview: options.preview }),
+      preferNewPane: splitDirection !== undefined,
+      ...splitDirection === undefined ? {} : { splitDirection },
+    }
+  }
   const requireTarget = (viewId: string) => {
     const captured = target(viewId)
     if (captured === undefined) throw new Error(`resource-workbench: native target "${viewId}" is unavailable`)
@@ -72,14 +82,19 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
   })
   return {
     openWorkspaceFile: request => openWorkspaceFile(ctx, request),
+    openNativeFile: async (path, navigation, options = {}) => {
+      const placement = placementFor(navigation, options)
+      const cwd = ctx.sessions.list.getSnapshot().byId[navigation.sourceSessionId]?.cwd
+      return navigation.open({ type: 'resource', address: fileAddressFor(navigation.sourceSessionId, cwd, path),
+        options: { kind: 'text', ...placement,
+          ...(options.line === undefined ? {} : { params: { line: options.line } }) },
+      })
+    },
     open: async (sessionId, input, options) => {
       const navigation = options.navigation ?? await native.beginSourceNavigation(sessionId)
-      resolveDestination(navigation, options.target)
-      const splitDirection = placements.get(navigation)!.splitDirection
+      const placement = placementFor(navigation, options)
       return navigation.open({ type: 'resource', address: `dsh-resource://feature/${encodeURIComponent(input.viewId)}/${encodeURIComponent(input.id)}`,
-        options: { kind: input.viewId, ...(options.preview === undefined ? {} : { preview: options.preview }),
-          preferNewPane: splitDirection !== undefined,
-          ...splitDirection === undefined ? {} : { splitDirection } },
+        options: { kind: input.viewId, ...placement },
       }, { content: { metadata: metadataFor(input.id, input.restoreDescriptor), title: input.title,
         ...(input.resourceMissing === undefined ? {} : { resourceMissing: input.resourceMissing }), callbacks: callbacks(input), publication: options.publication } })
     },

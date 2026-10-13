@@ -247,7 +247,7 @@ Filesystem links share one cancellable opening request from source resolution th
 
 ## Native document and media readers
 
-Filesystem tabs publish their full path and Download action before loading content. Unsupported formats and decoding or preview failures retain that tab. When no saved viewer preference or specialized default applies, registered native binary document previews handle their formats, including Office; their header receives the same authenticated Download action.
+Filesystem tabs publish their full path and Download action before loading content. Unsupported formats and decoding or preview failures retain that tab. When no saved viewer preference or specialized default applies, registered native binary document previews open their formats, including Office, through the captured Sidebar navigation; their header receives the same authenticated Download action.
 
 PDF, audio and video are built-in lazy handlers alongside image viewing. Open a matching file normally or select its reader in Open with. The browser supplies PDF controls and audio/video playback; media does not autoplay. Download and reload remain available, with visible errors for unsupported formats. Build user-files ^0.1.14 before viewer ^0.1.7; no additional Bundle is needed. The [package reference](packages/dsh-file-viewer/README.md#pdf-audio-and-video) owns the streaming interface and browser limitations.
 

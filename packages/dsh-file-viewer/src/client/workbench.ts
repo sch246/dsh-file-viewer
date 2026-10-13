@@ -70,6 +70,8 @@ export interface ResourceViewHost {
       readonly publication: SidebarRightPreparedPublication
     },
   ): Promise<SidebarRightOpenResult>
+  /** @param path Resolved filesystem path. @param navigation Captured source, target and cancellation token. @param options Native document preview and placement intent. @returns Actual native committed or unchanged settlement. */
+  openNativeFile(path: string, navigation: RightSidebarNavigation, options?: Pick<ResourceOpenOptions, 'target' | 'preview'> & { readonly line?: number }): Promise<SidebarRightOpenResult>
   /** Open a document link through the shared Client workspace-file dispatch. */
   openWorkspaceFile(request: {
     readonly sessionId: SessionId
