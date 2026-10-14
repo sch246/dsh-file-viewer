@@ -295,9 +295,10 @@ export interface ResourceOpenOptions {
   readonly navigation?: RightSidebarNavigation
   readonly textSelection?: ResourceTextPosition
   readonly handlerId?: ResourceHandlerId
+  /** Placement for a new view; an exact resource and handler in the captured workspace is reused first. */
   readonly target?: ResourceOpenTarget
   readonly preview?: boolean
-  /** Force another view even when the target group already contains the same resource and handler. */
+  /** Bypass existing-view reuse; native placement and preview replacement still apply. */
   readonly sideBySide?: boolean
 }
 

@@ -515,14 +515,14 @@ export class ResourceWorkbenchRuntime {
     }
   }
 
-  /** Open through an explicit choice, saved association, detected default or text fallback. */
+  /** Select a handler and reuse an exact resource view in the captured workspace before applying placement, unless sideBySide is requested. */
   async open(descriptor: ResourceDescriptor, options: ResourceOpenOptions = {}): Promise<string> {
     this.#assertLive()
     const request = options.navigation ?? await this.#host.beginNavigation(descriptor.ref.sessionId, {
       ...(options.target === undefined ? {} : { target: options.target }),
     })
     if (!request.current()) throw new Error('resource navigation cancelled')
-    const destination = this.#host.resolveDestination(request, options.target)
+    this.#host.resolveDestination(request, options.target)
     const selection = await this.#selectHandler(descriptor, options.textSelection === undefined ? options.handlerId : TEXT_RESOURCE_HANDLER_ID, request.signal)
     selection.signal.throwIfAborted()
     if (!request.current() || !selection.current()) throw new Error('resource navigation cancelled')
@@ -530,8 +530,8 @@ export class ResourceWorkbenchRuntime {
     const navigation = request
     const cancel = () => request.cancel(selection.signal.reason)
     selection.signal.addEventListener('abort', cancel, { once: true })
-    if (options.sideBySide !== true && destination !== undefined) {
-      const existing = this.#findView(descriptor.ref, handlerId, destination, navigation)
+    if (options.sideBySide !== true) {
+      const existing = this.#findView(descriptor.ref, handlerId, navigation)
       if (existing !== undefined) {
         if (!this.#host.claim(existing, navigation)) throw new Error('resource navigation cancelled')
         const existingView = this.#view(existing)
@@ -1620,12 +1620,11 @@ export class ResourceWorkbenchRuntime {
     return undefined
   }
 
-  #findView(ref: ResourceRef, handlerId: ResourceHandlerId | undefined, destination: ResourceViewDestination, navigation: RightSidebarNavigation): string | undefined {
+  #findView(ref: ResourceRef, handlerId: ResourceHandlerId | undefined, navigation: RightSidebarNavigation): string | undefined {
     for (const [viewId, view] of this.#views) {
       if (refKey(view.descriptor.ref) !== refKey(ref) || view.handlerId !== handlerId) continue
       const target = this.#host.target(viewId, navigation)
-      if (target?.groupId === destination.groupId
-        && (destination.paneId === undefined || target.paneId === destination.paneId)) return viewId
+      if (target?.groupId === navigation.groupId) return viewId
     }
     return undefined
   }
