@@ -1,0 +1,9 @@
+# Restored Markdown local images and full-height HTML preview
+
+The 0.2.1 rebuild dropped two presentation effects the deployed 0.1.6 build carried. Both came from the 0.1.6-only worktree branches and were never merged into the 0.2.1 line.
+
+**Document-relative Markdown images.** Commit `502300d` on `codex/markdown-local-images` added `ResourceWorkbenchClientService.readLinkedBytes`, resolved a document-relative `src` through the containing view's source and rendered the bytes as a lazy `blob:` image. The 0.2.1 tree has neither the service method nor an `img` branch in `previewUrl`, so `![figure](images/x.png)` rendered as `<img alt>` without `src`. Restored the same seam on the current runtime: `readLinkedBytes` resolves through `source.resolveLink` and reads under the view's byte lifetime through `#runBytes`, the frozen client service exposes it, and the Markdown preview admits local `src` and swaps it for bytes with an `IntersectionObserver` and object-URL release. HTTP(S) sources and document anchors keep their existing path.
+
+**Full-height HTML preview.** The current `HTML_PREVIEW_CSS` had reverted to the pre-`bc5bf1a` single line: no `height: 100%`, no control button, disabled or label styles. Restored the 0.1.6 rules and kept `flex: 1` for the flex column the sidebar mounts.
+
+Verified by `DSH_CHECKOUT=/root/deepseek-harness bash scripts/build-host.sh` from a clean checkout tree: host and client type generation, viewer, editor, languages, Markdown and HTML preview bundles all built (exit 0), and the emitted `lib/client.js` artifacts contain `readLinkedBytes`, `LinkedImage` and the restored control rules. The live page needs a reload to load the rebuilt bundles. The relative-image interaction was not exercised in a real browser in this change; the effect is the 0.1.6 implementation re-expressed on the current service.
