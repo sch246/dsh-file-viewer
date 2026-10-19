@@ -2,7 +2,7 @@
 
 Lazy CodeMirror implementation for the resource workbench. The viewer loads this graph row through `ctx.modules.import()` when a text view mounts.
 
-Standard navigation and selection commands operate on the complete loaded document, including Ctrl+Home/End and Ctrl+Shift+Home/End. Ctrl+F opens search and Ctrl+H focuses replacement in editable panes. Search and replacement cover the full document; read-only panes expose search without replacement. Local edits and replacements retain undo/redo, while source synchronization maps selections and history without adding undo entries. Ctrl+=, Ctrl++ and Ctrl+- call the viewer's font-size callback from either focused pane.
+Standard navigation and selection commands operate on the complete loaded document, including Ctrl+Home/End and Ctrl+Shift+Home/End. Unmodified Alt+Left/Right bubble to native sidebar history, including while either editor pane is focused; Shift+Alt selection and other cursor shortcuts remain available. Ctrl+F opens search and Ctrl+H focuses replacement in editable panes. Search and replacement cover the full document; read-only panes expose search without replacement. Local edits and replacements retain undo/redo, while source synchronization maps selections and history without adding undo entries. Ctrl+=, Ctrl++ and Ctrl+- call the viewer's font-size callback from either focused pane.
 
 Font family, size, line numbers, search translations, themes and language configuration update the retained editor through compartments. They preserve document state, selection and undo. The viewer owns preferences, filename detection, language choice and localized controls. Both comparison panes use the selected font, language and theme.
 

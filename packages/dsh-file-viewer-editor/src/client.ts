@@ -1,7 +1,7 @@
 /** Editable local text and a readonly source pane share baseline rows and measured wrap heights. */
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range, type Extension } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { Decoration, EditorView, GutterMarker, WidgetType, gutter, keymap, lineNumbers, type DecorationSet } from '@codemirror/view'
+import { Decoration, EditorView, GutterMarker, WidgetType, gutter, keymap, lineNumbers, type DecorationSet, type KeyBinding } from '@codemirror/view'
 import { closeSearchPanel, openSearchPanel, search, searchKeymap, searchPanelOpen } from '@codemirror/search'
 import { defaultHighlightStyle, HighlightStyle, StreamLanguage, syntaxHighlighting, type StreamParser } from '@codemirror/language'
 import { createTextMateRegistry, themeAppearance, textMateExtensions, type TextMateLanguage } from './textmate.ts'
@@ -251,6 +251,24 @@ const theme = EditorView.theme({
   '&.cm-focused': { outline: 'none' },
 })
 
+/** Leave unmodified Alt arrows to the containing sidebar while retaining shifted selection commands. */
+function sidebarKeymap(bindings: readonly KeyBinding[]): KeyBinding[] {
+  const reserved = (key: string | undefined) => key === 'Alt-ArrowLeft' || key === 'Alt-ArrowRight'
+  const platforms = ['mac', 'win', 'linux'] as const
+  return bindings.flatMap(binding => {
+    if (!reserved(binding.key) && !platforms.some(platform => reserved(binding[platform]))) return [binding]
+    const { key: _key, mac: _mac, win: _win, linux: _linux, ...command } = binding
+    return platforms.flatMap(platform => {
+      const key = binding[platform] || binding.key
+      if (key === undefined) return []
+      if (!reserved(key)) return [{ ...command, [platform]: key }]
+      if (binding.shift === undefined) return []
+      const { shift: _shift, ...shifted } = command
+      return [{ ...shifted, [platform]: `Shift-${key}`, run: binding.shift }]
+    })
+  })
+}
+
 /**
  * Create one retained local editor and optionally a readonly source comparison.
  * @param options Mount, exact text, permissions, presentation and callbacks.
@@ -309,7 +327,7 @@ export function createFileViewerEditor(options: FileViewerEditorOptions): FileVi
       if (!target.state.readOnly) target.dom.querySelector<HTMLInputElement>('input[name="replace"]')?.focus()
       return true
     }, scope: 'editor search-panel' },
-    ...searchKeymap, ...defaultKeymap, ...historyKeymap,
+    ...searchKeymap, ...sidebarKeymap(defaultKeymap), ...historyKeymap,
   ])
   const presentationExtensions = () => [typography.of(font()), localization.of(EditorState.phrases.of(phrases)),
     language.of(languageExtension), coloring.of(themeAppearance(selectedTheme)), syntaxHighlighting(highlightStyle), search(), commands]
