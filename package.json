@@ -14,7 +14,8 @@
     "test:setup": "node --test scripts/profile-peers.test.mjs",
     "inspect": "bash scripts/setup-host.sh --check",
     "remove": "bash scripts/uninstall-host.sh",
-    "test:host-contract": "node --test scripts/viewer-host-contract.test.mjs scripts/viewer-handler-contract.test.mjs"
+    "test:host-contract": "node --test scripts/viewer-host-contract.test.mjs scripts/viewer-handler-contract.test.mjs",
+    "test:public-client": "node node_modules/typescript/bin/tsc --noEmit --skipLibCheck --strict --target ES2024 --module NodeNext --moduleResolution NodeNext packages/dsh-file-viewer/tests/public-client.consumer.ts"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "^4.0.0-rc",

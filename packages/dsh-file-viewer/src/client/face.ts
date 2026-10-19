@@ -1,7 +1,7 @@
 import type { EditorLanguage } from './editor-languages.ts'
 import type { FileViewerTextChange } from './editor-module.ts'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
-import { openWorkspaceFile } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { Context } from '@deepseek-ai/cordis'
 import { readFeatureMetadata, type RightSidebarFeatures } from '@dsh-external/dsh-right-sidebar/client'
 import type { SidebarRightNavigation as RightSidebarNavigation } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -81,7 +81,7 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
       input.onNavigate!(readFeatureMetadata(metadata, 'resource-workbench').restoreDescriptor, navigation) }),
   })
   return {
-    openWorkspaceFile: request => openWorkspaceFile(ctx, request),
+    openWorkspaceFile: request => ctx.workspaceFileOpener.open(request),
     openNativeFile: async (path, navigation, options = {}) => {
       const placement = placementFor(navigation, options)
       const cwd = ctx.sessions.list.getSnapshot().byId[navigation.sourceSessionId]?.cwd
@@ -138,7 +138,7 @@ export function createResourceViewHost(ctx: Context, rightSidebar: RightSidebarF
       if (selectorId !== 'file-manager' || typeof selection !== 'object' || selection === null || !('path' in selection) || typeof selection.path !== 'string') {
         throw new Error('resource-workbench: this legacy selector has no native preparation entry')
       }
-      await openWorkspaceFile(ctx, { sessionId, path: selection.path })
+      await ctx.workspaceFileOpener.open({ sessionId, path: selection.path })
     },
     registerRestorer: (viewId, restore) => native.registerContentRestorer(viewId, async context => {
       const metadata = readFeatureMetadata(context.metadata, viewId)

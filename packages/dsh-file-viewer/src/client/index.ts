@@ -4,7 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@dsh-external/dsh-user-files/remote'
 import type {} from '@dsh-external/dsh-user-files/client'
-import { openWorkspaceFile } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@dsh-external/dsh-user-files/file-location'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import fileViewerRemote from '@dsh-external/dsh-file-viewer/remote'
@@ -46,6 +46,7 @@ export type {
   ResourceTextPosition,
   ResourceLinkTarget,
   ResourceAutomationPreferences,
+  ResourceCapabilities,
   ResourceBytesWatchEvent,
   ResourceDescriptor,
   ResourceHandler,
@@ -208,14 +209,14 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     patchText: async (sessionId, path, ranges, signal, access) => valueOf(await ctx.remote.userFiles.patchText({ sessionId, path, ranges, ...access }, signal)),
     saveBytes: async (sessionId, path, dataBase64, version, signal) => valueOf(await ctx.remote.userFiles.saveBytes({ sessionId, path, dataBase64, version }, signal)),
     openLocation: async (sessionId, path, viewId) => {
-      await openWorkspaceFile(ctx, {
+      await ctx.workspaceFileOpener.open({
         sessionId, path, replace: 'current',
         ...(viewId === undefined ? {} : { viewId, sourceInstanceId: viewId }),
       })
     },
     openExternal: async (sessionId, path, signal) => {
       signal.throwIfAborted()
-      await openWorkspaceFile(ctx, { sessionId, path, mode: 'system', signal })
+      await ctx.workspaceFileOpener.open({ sessionId, path, mode: 'system', signal })
     },
   }, metadata)
   const offSource = runtime.registerSource(source)
@@ -308,7 +309,7 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
 /** @param ctx Browser Client context. @returns Plugin disposer after registration completes. */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(fileViewerRemote)
-  const runtime = ctx.inject(['slots', 'locale', 'modules', 'configForms', 'rightSidebar', 'sessions', 'remote.session', 'remote.userFiles', 'remote.fileViewer'], registerRuntime)
+  const runtime = ctx.inject(['slots', 'locale', 'modules', 'configForms', 'rightSidebar', 'sessions', 'remote.session', 'remote.userFiles', 'remote.fileViewer', 'workspaceFileOpener'], registerRuntime)
   try {
     await runtime
   } catch (error: unknown) {
