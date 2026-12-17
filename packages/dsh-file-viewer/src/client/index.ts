@@ -238,7 +238,8 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
     const preferred = choices.some(choice => choice.associated || choice.resourceAssociated || choice.role === 'default')
     const nativeBinary = ctx.get('documentPreviews')?.candidates(descriptor.ref.resourceId).some(candidate =>
       candidate.binaryExtensions?.some(extension => descriptor.name.toLowerCase().endsWith('.' + extension.replace(/^\./, '').toLowerCase())))
-    if (request.textSelection === undefined && !preferred && nativeBinary) {
+    const selection = request.textSelection ?? (request.line === undefined ? undefined : { line: request.line })
+    if (selection === undefined && !preferred && nativeBinary) {
       await host.openNativeFile(descriptor.ref.resourceId, navigation, {
         ...(request.target === undefined ? {} : { target: request.target }),
         ...(request.preview === undefined ? {} : { preview: request.preview }),
@@ -246,7 +247,6 @@ async function registerRuntime(ctx: Context): Promise<() => void> {
       })
       return
     }
-    const selection = request.textSelection
     if (request.replace === 'current' && request.viewId !== undefined) {
       const outcome = await runtime.navigateTo(request.viewId, {
         descriptor,

@@ -54,7 +54,7 @@ export function registerStreamHandlers(ctx: Context, service: ResourceWorkbenchC
         const matches = kind === 'pdf'
           ? mime === 'application/pdf' || /\.pdf$/i.test(descriptor.name)
           : mime?.startsWith(`${kind}/`) === true
-        return matches ? { role: 'default' } : false
+        return matches ? { role: kind === 'pdf' ? 'available' : 'default' } : false
       },
       detect: async (descriptor, inspection) => {
         if (kind !== 'video' || descriptor.mediaType?.toLowerCase() !== 'video/mp2t') return true

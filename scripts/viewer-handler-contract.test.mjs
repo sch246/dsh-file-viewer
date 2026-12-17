@@ -146,8 +146,14 @@ test('native video detection distinguishes MPEG-TS, BDAV, source text and empty 
   const dispose = registerStreamHandlers({ effect: install => install(), locale: { register: () => () => {}, bind: () => key => key } }, { registerHandler: value => { handlers.push(value); return () => {} } })
   t.after(dispose)
   const video = handlers.find(value => value.id === 'video')
+  const audio = handlers.find(value => value.id === 'audio')
+  const pdf = handlers.find(value => value.id === 'pdf')
   assert.equal(video.supports({ stream: false }), false)
   assert.equal(video.match(descriptor).role, 'default')
+  assert.equal(audio.match({ ...descriptor, name: 'clip.mp3', mediaType: 'audio/mpeg' }).role, 'default')
+  // PDF remains available in Open With so default clicks defer to native 0.2.2 PDF.js preview.
+  assert.equal(pdf.match({ ...descriptor, name: 'manual.pdf', mediaType: 'application/pdf' }).role, 'available')
+  assert.equal(pdf.match({ ...descriptor, name: 'manual.pdf', mediaType: undefined }).role, 'available')
   for (const [offset, stride] of [[0, 188], [4, 192]]) {
     const bytes = new Uint8Array(389)
     for (let packet = 0; packet < 3; packet++) bytes[offset + stride * packet] = 0x47

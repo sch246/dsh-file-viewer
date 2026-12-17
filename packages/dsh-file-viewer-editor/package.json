@@ -4,6 +4,9 @@
   "description": "CodeMirror editor graph row materialized by the resource workbench on first ready text view",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "dsh": ">=0.2.1-alpha.1 <0.3.0"
+  },
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
   "exports": {
