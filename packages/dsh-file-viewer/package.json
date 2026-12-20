@@ -2,7 +2,7 @@
   "name": "@dsh-external/dsh-file-viewer",
   "version": "0.1.10",
   "description": "Generic resource workbench with text, image and independently contributed handlers for DeepSeek Harness Web",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
     "dsh": ">=0.2.1-alpha.1 <0.3.0"

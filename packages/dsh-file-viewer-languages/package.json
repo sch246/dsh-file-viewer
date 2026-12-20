@@ -2,7 +2,7 @@
   "name": "@dsh-external/dsh-file-viewer-languages",
   "version": "0.1.1",
   "description": "Optional TextMate language pack for the DeepSeek Harness resource workbench editor",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
     "dsh": ">=0.2.1-alpha.1 <0.3.0"
