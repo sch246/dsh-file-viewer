@@ -1673,8 +1673,9 @@ export class ResourceWorkbenchRuntime {
     for (const listener of view.listeners) {
       try {
         listener()
-      } catch {
+      } catch (error: unknown) {
         // A view subscriber cannot starve later subscribers.
+        console.error('[dsh-file-viewer] view subscriber threw:', error)
       }
     }
   }
@@ -1725,8 +1726,9 @@ export class ResourceWorkbenchRuntime {
     for (const dispose of [...view.byteWatchDisposers]) {
       try {
         dispose()
-      } catch {
+      } catch (error: unknown) {
         // A source-owned byte watcher cannot prevent the view from detaching.
+        console.error('[dsh-file-viewer] byte watcher dispose threw:', error)
       }
     }
     view.byteWatchDisposers.clear()

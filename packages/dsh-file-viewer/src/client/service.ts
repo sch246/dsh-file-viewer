@@ -840,8 +840,9 @@ export class FileViewerService {
     for (const listener of this.automationDefaultListeners) {
       try {
         listener()
-      } catch {
+      } catch (error: unknown) {
         // A defaults subscriber cannot starve later subscribers.
+        console.error('[dsh-file-viewer] automation defaults subscriber threw:', error)
       }
     }
   }
@@ -1832,8 +1833,9 @@ export class FileViewerService {
     if (dispose === undefined) return
     try {
       dispose()
-    } catch {
+    } catch (error: unknown) {
       // A source-owned watch disposer cannot prevent the viewer from reaching a detached state.
+      console.error('[dsh-file-viewer] watch disposer threw:', error)
     }
   }
 
@@ -1907,8 +1909,9 @@ export class FileViewerService {
     for (const listener of record.listeners) {
       try {
         listener()
-      } catch {
+      } catch (error: unknown) {
         // A subscriber cannot starve later subscribers.
+        console.error('[dsh-file-viewer] document subscriber threw:', error)
       }
     }
   }
